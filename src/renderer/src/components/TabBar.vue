@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { modLabel } from '../api'
-import { activate, closeTab, newConnection, openHost, openSftpTab, SFTP_TAB, state } from '../state'
+import { modLabel, splitDownLabel, splitRightLabel } from '../api'
+import {
+  activate,
+  closeTab,
+  focusedSession,
+  newConnection,
+  openHost,
+  openSftpTab,
+  SFTP_TAB,
+  splitActive,
+  state
+} from '../state'
 import Icon from './Icon.vue'
 
 const activeTab = computed(() => state.tabs.find((t) => t.id === state.active))
@@ -33,13 +43,16 @@ const activeHost = computed(() => state.hosts.find((h) => h.id === activeTab.val
         class="tab session-tab"
         :class="{ active: state.active === tab.id }"
         :style="{ '--tab-color': tab.color }"
-        :title="tab.message || tab.title"
+        :title="focusedSession(tab).message || tab.title"
         @click="activate(tab.id)"
         @mousedown.middle.prevent="closeTab(tab.id)"
       >
-        <span class="status-dot" :class="tab.status" />
+        <span class="status-dot" :class="focusedSession(tab).status" />
         <Icon v-if="tab.kind === 'sftp'" name="folder" :size="13" class="tab-kind" />
         <span class="tab-title">{{ tab.title }}</span>
+        <span v-if="(tab.panes?.length ?? 0) > 1" class="tab-panes" :title="`${tab.panes!.length} panes`">
+          {{ tab.panes!.length }}
+        </span>
         <button class="tab-close" :title="`Close (${modLabel}W)`" @click.stop="closeTab(tab.id)">
           <Icon name="x" :size="13" />
         </button>
@@ -58,6 +71,14 @@ const activeHost = computed(() => state.hosts.find((h) => h.id === activeTab.val
       >
         <Icon :name="activeTab.kind === 'ssh' ? 'folder' : 'terminal'" :size="16" />
       </button>
+      <template v-if="activeTab.kind === 'ssh'">
+        <button class="icon-btn" :title="`Split right (${splitRightLabel})`" @click="splitActive('row')">
+          <Icon name="splitRight" :size="16" />
+        </button>
+        <button class="icon-btn" :title="`Split down (${splitDownLabel})`" @click="splitActive('column')">
+          <Icon name="splitDown" :size="16" />
+        </button>
+      </template>
       <button
         v-if="activeTab.kind === 'ssh'"
         class="icon-btn"
