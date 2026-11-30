@@ -7,10 +7,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { api, isMac, matchShortcut, onTabData } from '../api'
 import { closeTab, currentTheme, editHost, recordCommand, state, type Tab } from '../state'
 import Icon from './Icon.vue'
-import SidePanel from './SidePanel.vue'
 import { CommandCapture } from '../commandCapture'
 import type { ResolvedTheme } from '../../../shared/types'
 
+// One pane of a terminal tab (see TerminalSplit); `active` = visible and focused.
 const props = defineProps<{ tab: Tab; active: boolean }>()
 
 const el = ref<HTMLDivElement>()
@@ -159,7 +159,7 @@ function editThisHost(): void {
 </script>
 
 <template>
-  <div v-show="active" class="term-tab" :style="{ background: currentTheme.terminal.background }">
+  <div class="term-tab" :style="{ background: currentTheme.terminal.background }">
     <div class="term-main">
       <div ref="el" class="term-host" @contextmenu.prevent="onContextMenu" />
 
@@ -189,6 +189,5 @@ function editThisHost(): void {
         </div>
       </Transition>
     </div>
-    <SidePanel v-if="state.sidePanel" :tab-id="tab.id" :host-id="tab.hostId" />
   </div>
 </template>

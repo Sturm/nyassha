@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { api, isMac, matchShortcut } from './api'
-import { activate, closeTab, currentTheme, cycleTab, loadData, newConnection, state } from './state'
+import {
+  activate,
+  closeActive,
+  currentTheme,
+  cycleTab,
+  focusPane,
+  loadData,
+  newConnection,
+  splitActive,
+  state
+} from './state'
 import { applyTheme } from './themes'
 import TabBar from './components/TabBar.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -10,7 +20,7 @@ import SnippetsView from './components/SnippetsView.vue'
 import HistoryView from './components/HistoryView.vue'
 import ThemesView from './components/ThemesView.vue'
 import SettingsView from './components/SettingsView.vue'
-import TerminalTab from './components/TerminalTab.vue'
+import TerminalSplit from './components/TerminalSplit.vue'
 import SftpTab from './components/SftpTab.vue'
 import HostEditor from './components/HostEditor.vue'
 import SnippetEditor from './components/SnippetEditor.vue'
@@ -43,9 +53,11 @@ function onKey(e: KeyboardEvent): void {
   e.preventDefault()
   e.stopPropagation()
   if (shortcut === 'new') newConnection()
-  else if (shortcut === 'close') {
-    if (state.active !== 'home') closeTab(state.active)
-  } else if (shortcut === 'next') cycleTab(1)
+  else if (shortcut === 'close') closeActive()
+  else if (shortcut === 'splitRight') splitActive('row')
+  else if (shortcut === 'splitDown') splitActive('column')
+  else if (shortcut.startsWith('pane:')) focusPane(shortcut.slice(5) as Parameters<typeof focusPane>[0])
+  else if (shortcut === 'next') cycleTab(1)
   else if (shortcut === 'prev') cycleTab(-1)
   else if (shortcut === 'snippets') {
     if (state.active === 'home') state.view = 'snippets'
@@ -86,7 +98,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
       <SftpTab v-if="state.sftpTab" :tab="state.sftpTab" :active="state.active === state.sftpTab.id" />
       <template v-for="tab in state.tabs" :key="tab.id">
         <SftpTab v-if="tab.kind === 'sftp'" :tab="tab" :active="state.active === tab.id" />
-        <TerminalTab v-else :tab="tab" :active="state.active === tab.id" />
+        <TerminalSplit v-else :tab="tab" :active="state.active === tab.id" />
       </template>
     </div>
     <Transition name="drawer">

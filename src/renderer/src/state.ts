@@ -30,6 +30,26 @@ export interface Tab {
   status: SessionStatus
   message?: string | undefined
   code?: 'hostkey' | 'auth' | undefined
+  /**
+   * Terminal tabs only: the split panes, each its own SSH session keyed by the pane's id
+   * (the tab's own id is never a session). The tab's status fields are unused; see `panes`.
+   */
+  panes?: Tab[]
+  layout?: PaneNode
+  /** Id of the pane that has keyboard focus. */
+  focus?: string
+}
+
+export type SplitDir = 'row' | 'column'
+export type PaneNode =
+  { type: 'pane'; id: string } | { type: 'split'; id: string; dir: SplitDir; children: PaneNode[]; sizes: number[] }
+
+/** A pane's or a split's place in the tab, as fractions (0–1) of the terminal area. */
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
 }
 
 export type View = 'hosts' | 'snippets' | 'history' | 'themes' | 'settings'
@@ -112,8 +132,30 @@ api.onThemesChanged(() => {
 
 export const SFTP_TAB = 'sftp'
 
+/** Finds a session by id: the SFTP tab, an SFTP tab or a terminal pane. */
 function findTab(id: string): Tab | undefined {
-  return id === SFTP_TAB ? (state.sftpTab ?? undefined) : state.tabs.find((t) => t.id === id)
+  if (id === SFTP_TAB) return state.sftpTab ?? undefined
+  for (const t of state.tabs) {
+    if (t.panes) {
+      const pane = t.panes.find((p) => p.id === id)
+      if (pane) return pane
+    } else if (t.id === id) return t
+  }
+}
+
+/** The tab that holds a pane. */
+function ownerOf(paneId: string): Tab | undefined {
+  return state.tabs.find((t) => t.panes?.some((p) => p.id === paneId))
+}
+
+/** Every open session: SFTP tabs and terminal panes. */
+export function sessions(): Tab[] {
+  return state.tabs.flatMap((t) => t.panes ?? [t])
+}
+
+/** The session behind a tab: its focused pane, or the tab itself. */
+export function focusedSession(tab: Tab): Tab {
+  return tab.panes?.find((p) => p.id === tab.focus) ?? tab.panes?.[0] ?? tab
 }
 
 function applyStatus(tabId: string, event: SessionStatusEvent): Tab | undefined {
@@ -154,7 +196,13 @@ export async function refreshHistory(): Promise<void> {
 
 // --- tabs ---
 
+/** Activates a tab; given a pane id, activates its tab and focuses the pane. */
 export function activate(id: string): void {
+  const owner = ownerOf(id)
+  if (owner) {
+    owner.focus = id
+    id = owner.id
+  }
   state.active = id
   if (state.tabs.find((t) => t.id === id)?.kind === 'ssh') state.lastSessionTab = id
 }
@@ -177,26 +225,172 @@ export function openHost(host: Host, kind: TabKind = 'ssh'): void {
     color: host.color,
     status: 'connecting'
   }
+  if (kind === 'ssh') {
+    const pane = newPane(tab)
+    Object.assign(tab, { panes: [pane], layout: { type: 'pane', id: pane.id }, focus: pane.id })
+  }
   state.tabs.push(tab)
   activate(tab.id)
 }
 
+/** Closes a tab, or, given a pane id, that pane (and its tab with the last pane). */
 export function closeTab(id: string): void {
   if (id === SFTP_TAB) {
     disconnectSftpTab()
     return
   }
+  const owner = ownerOf(id)
+  if (owner && owner.panes!.length > 1) {
+    closePane(owner, id)
+    return
+  }
+  if (owner) id = owner.id
   const idx = state.tabs.findIndex((t) => t.id === id)
   if (idx < 0) return
   if (state.tabs[idx]!.kind === 'sftp') {
     api.sftpClose(id)
     state.transfers = state.transfers.filter((t) => t.tabId !== id)
   } else {
-    api.sshClose(id)
+    for (const pane of state.tabs[idx]!.panes ?? []) api.sshClose(pane.id)
   }
   state.tabs.splice(idx, 1)
   if (state.lastSessionTab === id) state.lastSessionTab = state.tabs.findLast((t) => t.kind === 'ssh')?.id ?? null
   if (state.active === id) activate(state.tabs[Math.min(idx, state.tabs.length - 1)]?.id ?? 'home')
+}
+
+/** ⌘W: closes the focused pane of a terminal tab, or the whole active tab. */
+export function closeActive(): void {
+  if (state.active === 'home') return
+  const tab = state.tabs.find((t) => t.id === state.active)
+  closeTab(tab ? focusedSession(tab).id : state.active)
+}
+
+// --- split panes ---
+
+function newPane(tab: Tab): Tab {
+  const { id: _id, panes: _p, layout: _l, focus: _f, message: _m, code: _c, ...rest } = tab
+  return { ...rest, id: crypto.randomUUID(), status: 'connecting' }
+}
+
+function findParent(node: PaneNode, id: string): Extract<PaneNode, { type: 'split' }> | undefined {
+  if (node.type !== 'split') return
+  if (node.children.some((c) => c.id === id)) return node
+  for (const c of node.children) {
+    const found = findParent(c, id)
+    if (found) return found
+  }
+}
+
+/** Splits the focused pane of the active tab; the new pane connects to the same host. */
+export function splitActive(dir: SplitDir): void {
+  const tab = state.tabs.find((t) => t.id === state.active)
+  if (!tab?.panes || !tab.layout) return
+  const from = focusedSession(tab)
+  const pane = newPane(from)
+  const leaf: PaneNode = { type: 'pane', id: pane.id }
+  const parent = findParent(tab.layout, from.id)
+  if (parent && parent.dir === dir) {
+    // Same direction: share the pane's space with the new one instead of nesting.
+    const i = parent.children.findIndex((c) => c.id === from.id)
+    const half = parent.sizes[i]! / 2
+    parent.children.splice(i + 1, 0, leaf)
+    parent.sizes.splice(i, 1, half, half)
+  } else {
+    const split: PaneNode = {
+      type: 'split',
+      id: crypto.randomUUID(),
+      dir,
+      children: [{ type: 'pane', id: from.id }, leaf],
+      sizes: [0.5, 0.5]
+    }
+    if (!parent) tab.layout = split
+    else parent.children[parent.children.findIndex((c) => c.id === from.id)] = split
+  }
+  tab.panes.push(pane)
+  tab.focus = pane.id
+}
+
+function closePane(tab: Tab, id: string): void {
+  api.sshClose(id)
+  const panes = tab.panes!
+  const parent = findParent(tab.layout!, id)!
+  const i = parent.children.findIndex((c) => c.id === id)
+  // The freed space goes to the neighbour that takes the pane's place in focus.
+  const next = i > 0 ? i - 1 : 1
+  parent.sizes[next]! += parent.sizes[i]!
+  parent.children.splice(i, 1)
+  parent.sizes.splice(i, 1)
+  if (parent.children.length === 1) {
+    const only = parent.children[0]!
+    const grand = findParent(tab.layout!, parent.id)
+    if (!grand) tab.layout = only
+    else grand.children[grand.children.findIndex((c) => c.id === parent.id)] = only
+  }
+  panes.splice(
+    panes.findIndex((p) => p.id === id),
+    1
+  )
+  if (tab.focus === id) {
+    // Focus the nearest pane of the neighbouring subtree.
+    let node: PaneNode | undefined = parent.children[Math.max(0, i - 1)]
+    while (node?.type === 'split') node = node.children[node.children.length - 1]
+    tab.focus = node?.id ?? panes[0]!.id
+  }
+}
+
+/** Where each pane and split sits in the tab. */
+export function layoutRects(
+  node: PaneNode,
+  rect: Rect = { x: 0, y: 0, w: 1, h: 1 },
+  out = new Map<string, Rect>()
+): Map<string, Rect> {
+  out.set(node.id, rect)
+  if (node.type === 'split') {
+    let offset = 0
+    node.children.forEach((child, i) => {
+      const size = node.sizes[i]!
+      const r =
+        node.dir === 'row'
+          ? { x: rect.x + offset * rect.w, y: rect.y, w: size * rect.w, h: rect.h }
+          : { x: rect.x, y: rect.y + offset * rect.h, w: rect.w, h: size * rect.h }
+      layoutRects(child, r, out)
+      offset += size
+    })
+  }
+  return out
+}
+
+export type PaneDir = 'left' | 'right' | 'up' | 'down'
+
+/** Moves focus to the nearest pane in a direction (⌘⌥ + arrow). */
+export function focusPane(dir: PaneDir): void {
+  const tab = state.tabs.find((t) => t.id === state.active)
+  if (!tab?.panes || !tab.layout || tab.panes.length < 2) return
+  const rects = layoutRects(tab.layout)
+  const cur = rects.get(focusedSession(tab).id)!
+  const eps = 1e-6
+  let best: { id: string; score: number } | undefined
+  for (const pane of tab.panes) {
+    const r = rects.get(pane.id)!
+    const horizontal = dir === 'left' || dir === 'right'
+    const gap =
+      dir === 'right'
+        ? r.x - (cur.x + cur.w)
+        : dir === 'left'
+          ? cur.x - (r.x + r.w)
+          : dir === 'down'
+            ? r.y - (cur.y + cur.h)
+            : cur.y - (r.y + r.h)
+    if (gap < -eps) continue
+    // Must line up on the other axis.
+    const overlap = horizontal
+      ? Math.min(r.y + r.h, cur.y + cur.h) - Math.max(r.y, cur.y)
+      : Math.min(r.x + r.w, cur.x + cur.w) - Math.max(r.x, cur.x)
+    if (overlap <= eps) continue
+    const score = gap * 10 - overlap
+    if (!best || score < best.score) best = { id: pane.id, score }
+  }
+  if (best) tab.focus = best.id
 }
 
 export function cycleTab(dir: 1 | -1): void {
@@ -258,7 +452,10 @@ export async function saveHost(input: HostInput): Promise<Host> {
   if (idx >= 0) state.hosts[idx] = host
   else state.hosts.push(host)
   // Update the color of open tabs for this host
-  for (const t of state.tabs) if (t.hostId === host.id) t.color = host.color
+  for (const t of state.tabs) {
+    if (t.hostId === host.id) t.color = host.color
+    for (const p of t.panes ?? []) if (p.hostId === host.id) p.color = host.color
+  }
   const group = host.group.trim()
   if (group && !state.groups.includes(group)) state.groups.push(group)
   return host
@@ -349,6 +546,8 @@ export async function deleteSnippet(snippet: Snippet): Promise<void> {
 }
 
 export function runSnippet(snippet: Snippet, tabId = state.lastSessionTab): void {
+  const tab = tabId ? state.tabs.find((t) => t.id === tabId) : undefined
+  if (tab) tabId = focusedSession(tab).id
   if (!tabId) return
   const command = snippet.command.replace(/\r?\n/g, '\r')
   api.sshWrite(tabId, command + (snippet.autoRun ? '\r' : ''))

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { api } from '../api'
-import { state, type View } from '../state'
+import { sessions, state, type View } from '../state'
 import type { IconName } from '../icons'
 import Icon from './Icon.vue'
 
@@ -13,7 +13,7 @@ const items: { view: View; label: string; icon: IconName }[] = [
   { view: 'settings', label: 'Settings', icon: 'settings' }
 ]
 
-const connected = computed(() => state.tabs.filter((t) => t.status === 'connected').length)
+const connected = computed(() => sessions().filter((t) => t.status === 'connected').length)
 
 // Shown once there is something to act on: a downloaded update, or a newer
 // version this build can't install by itself.

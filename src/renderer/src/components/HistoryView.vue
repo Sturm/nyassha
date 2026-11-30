@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { api } from '../api'
-import { openHost, state } from '../state'
+import { openHost, sessions, state } from '../state'
 import Icon from './Icon.vue'
 import type { HistoryEntry } from '../../../shared/types'
 
@@ -8,7 +8,7 @@ const dateFmt = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyl
 
 function duration(e: HistoryEntry): string {
   if (!e.ok) return ''
-  if (!e.endedAt) return state.tabs.some((t) => t.hostId === e.hostId && t.status === 'connected') ? 'ongoing' : ''
+  if (!e.endedAt) return sessions().some((t) => t.hostId === e.hostId && t.status === 'connected') ? 'ongoing' : ''
   const min = Math.round((e.endedAt - e.connectedAt) / 60000)
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`
 }

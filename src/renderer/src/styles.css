@@ -186,6 +186,18 @@ h3 {
   text-overflow: ellipsis;
 }
 
+.tab-panes {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--border);
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
 .tab-close {
   display: grid;
   place-items: center;
@@ -1365,6 +1377,64 @@ kbd {
   position: absolute;
   inset: 0;
   display: flex;
+}
+
+/* Split panes: absolutely placed inside .split-area by TerminalSplit. */
+.split-area {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+
+.split-pane {
+  position: absolute;
+}
+
+/* Unfocused panes are dimmed so the focused one stands out. */
+.split-area.multi .split-pane:not(.focused) .term-host {
+  opacity: 0.6;
+  transition: opacity 0.12s;
+}
+
+.split-area.dragging {
+  user-select: none;
+}
+
+.split-divider {
+  position: absolute;
+  z-index: 2;
+}
+
+.split-divider.row {
+  width: 7px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+}
+
+.split-divider.column {
+  height: 7px;
+  transform: translateY(-50%);
+  cursor: row-resize;
+}
+
+.split-divider::after {
+  content: '';
+  position: absolute;
+  background: var(--border);
+  transition: background 0.12s;
+}
+
+.split-divider.row::after {
+  inset: 0 3px;
+}
+
+.split-divider.column::after {
+  inset: 3px 0;
+}
+
+.split-divider:hover::after,
+.split-area.dragging .split-divider:active::after {
+  background: var(--accent);
 }
 
 .term-main {
