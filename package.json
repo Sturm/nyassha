@@ -1,7 +1,8 @@
 {
-  "name": "harussh",
+  "name": "nyassha",
+  "productName": "Nyassha",
   "version": "0.1.1",
-  "description": "Modern personal SSH client",
+  "description": "Premium SSH client",
   "main": "./out/main/index.js",
   "author": "Hubert Rządziński",
   "license": "MIT",

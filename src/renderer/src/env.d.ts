@@ -1,8 +1,8 @@
-import type { HarusshApi } from '../../shared/types'
+import type { NyasshaApi } from '../../shared/types'
 
 declare global {
   interface Window {
-    api: HarusshApi
+    api: NyasshaApi
   }
 }
 

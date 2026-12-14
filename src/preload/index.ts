@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
-import type { HarusshApi } from '../shared/types'
+import type { NyasshaApi } from '../shared/types'
 
 function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => void): () => void {
   const listener = (_e: IpcRendererEvent, ...args: unknown[]): void => cb(...(args as A))
@@ -7,7 +7,7 @@ function subscribe<A extends unknown[]>(channel: string, cb: (...args: A) => voi
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
-const api: HarusshApi = {
+const api: NyasshaApi = {
   platform: process.platform,
   getData: () => ipcRenderer.invoke('data:get'),
 

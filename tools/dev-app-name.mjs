@@ -1,13 +1,13 @@
 // In `npm run dev` macOS takes the app name (Dock, Cmd+Tab, menu bar) from the
 // Electron.app bundle in node_modules, so it shows "Electron". This renames that
-// bundle to harussh. Runs on postinstall; packaged builds get the name from
+// bundle to Nyassha. Runs on postinstall; packaged builds get the name from
 // electron-builder.yml instead.
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 
-const NAME = 'harussh'
+const NAME = 'Nyassha'
 
 if (process.platform === 'darwin') {
   const require = createRequire(import.meta.url)

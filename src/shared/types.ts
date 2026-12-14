@@ -274,7 +274,7 @@ export interface AppData {
   secretsEncrypted: boolean
 }
 
-export interface HarusshApi {
+export interface NyasshaApi {
   platform: 'darwin' | 'win32' | 'linux' | (string & {})
   getData(): Promise<AppData>
 

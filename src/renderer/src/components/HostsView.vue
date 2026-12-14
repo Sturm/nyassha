@@ -79,7 +79,7 @@ function commitRename(): void {
 
 // --- drag hosts between groups ---
 
-const DRAG_TYPE = 'application/x-harussh-host'
+const DRAG_TYPE = 'application/x-nyassha-host'
 const dropTarget = ref<string | null>(null)
 
 function onDragStart(h: Host, e: DragEvent): void {

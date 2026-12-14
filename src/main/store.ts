@@ -1,7 +1,7 @@
 import { safeStorage, type Rectangle } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { dataFile } from './legacy'
 import type {
   CommandEntry,
   CustomIcon,
@@ -108,7 +108,7 @@ export class Store {
   private sessionSecrets: Record<string, Secrets> = {}
 
   constructor(dir: string) {
-    this.file = join(dir, 'harussh-data.json')
+    this.file = dataFile(dir)
     this.data = this.load()
     this.migrateLegacySecrets()
     this.seedSnippets()

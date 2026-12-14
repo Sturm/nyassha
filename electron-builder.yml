@@ -1,5 +1,5 @@
-appId: io.ndna.harussh
-productName: harussh
+appId: io.ndna.nyassha
+productName: Nyassha
 directories:
   output: release
   buildResources: build
@@ -19,7 +19,7 @@ npmRebuild: false
 publish:
   provider: github
   owner: Sturm
-  repo: harussh
+  repo: nyassha
 mac:
   icon: build/icon-mac.png
   category: public.app-category.developer-tools
@@ -36,6 +36,9 @@ win:
     - portable
 # File names without spaces, since GitHub would rename them and break latest.yml.
 nsis:
+  # The GUID electron-builder derived from the old appId (io.ndna.harussh), so the
+  # installer upgrades an existing harussh install instead of adding a second app.
+  guid: eead422e-d69c-5f58-ad94-5041992ddd0d
   artifactName: ${productName}-Setup-${version}.${ext}
 portable:
   artifactName: ${productName}-Portable-${version}.${ext}

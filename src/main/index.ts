@@ -22,6 +22,7 @@ import { Prompter } from './prompts'
 import { SftpManager } from './sftp'
 import { SshManager } from './ssh'
 import { Store } from './store'
+import { keepLegacyStorage } from './legacy'
 import { ThemeStore } from './themes'
 import { Updater } from './updater'
 
@@ -59,7 +60,7 @@ function createWindow(): void {
     minWidth: 760,
     minHeight: 480,
     show: false,
-    title: 'harussh',
+    title: 'Nyassha',
     // Packaged builds get their icon from electron-builder; this covers `npm run dev`.
     ...(!app.isPackaged && !isMac ? { icon: join(app.getAppPath(), 'build/icon.png') } : {}),
     backgroundColor: '#171a23',
@@ -212,7 +213,7 @@ function registerIpc(): void {
   handle('themes:import', noArgs, async () => {
     const res = await dialog.showOpenDialog(win!, {
       title: 'Import theme',
-      filters: [{ name: 'harussh theme', extensions: ['json'] }],
+      filters: [{ name: 'Nyassha theme', extensions: ['json'] }],
       properties: ['openFile']
     })
     const path = res.filePaths[0]
@@ -264,8 +265,12 @@ function registerIpc(): void {
   on('app:openExternal', z.tuple([z.string().max(8192)]), (url) => openExternal(url))
 }
 
-// Separate data dir (e.g. for testing): HARUSSH_USER_DATA=/tmp/x npm run dev
-if (process.env.HARUSSH_USER_DATA) app.setPath('userData', process.env.HARUSSH_USER_DATA)
+const productName = app.getName()
+// Separate data dir (e.g. for testing): NYASSHA_USER_DATA=/tmp/x npm run dev
+const userDataOverride = process.env.NYASSHA_USER_DATA || process.env.HARUSSH_USER_DATA
+if (userDataOverride) app.setPath('userData', userDataOverride)
+// Installs from before the rename (harussh) keep their data and saved secrets.
+else keepLegacyStorage(app)
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -278,6 +283,8 @@ if (!app.requestSingleInstanceLock()) {
   })
 
   void app.whenReady().then(() => {
+    // keepLegacyStorage may have switched to the old name for startup.
+    if (app.getName() !== productName) app.setName(productName)
     if (isMac && !app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'build/icon-mac.png'))
     const userData = app.getPath('userData')
     store = new Store(userData)

@@ -3,7 +3,7 @@ import { autoUpdater } from 'electron-updater'
 import type { UpdateStatus } from '../shared/types'
 
 // Updates come from GitHub Releases (publish config in electron-builder.yml).
-const RELEASES_URL = 'https://github.com/Sturm/harussh/releases/latest'
+const RELEASES_URL = 'https://github.com/Sturm/nyassha/releases/latest'
 const FIRST_CHECK_DELAY = 10_000
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000
 

@@ -154,7 +154,7 @@ const shortcuts = [
     <div class="settings-section">
       <h3>Updates</h3>
       <div class="update-row">
-        <span>harussh {{ state.update?.current }}</span>
+        <span>Nyassha {{ state.update?.current }}</span>
         <button
           v-if="state.update?.state === 'ready' || state.update?.state === 'available'"
           class="btn small primary"

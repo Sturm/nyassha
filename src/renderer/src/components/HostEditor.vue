@@ -388,7 +388,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           </p>
           <p v-else class="hint warn">
             <Icon name="shield" :size="13" />No OS secret store found (e.g. no keyring on Linux). Passwords and keys are
-            kept only until harussh quits and are never written to disk.
+            kept only until Nyassha quits and are never written to disk.
           </p>
         </section>
 

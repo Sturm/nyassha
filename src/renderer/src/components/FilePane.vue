@@ -16,7 +16,7 @@ const emit = defineEmits<{
 }>()
 
 // Drag payload for rows dragged between the two panes of the same tab.
-const DRAG_TYPE = 'application/x-harussh-files'
+const DRAG_TYPE = 'application/x-nyassha-files'
 
 const path = ref('')
 const pathInput = ref('')

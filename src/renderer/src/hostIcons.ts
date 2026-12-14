@@ -271,7 +271,7 @@ export async function imageFileToIcon(file: File): Promise<string> {
   try {
     await img.decode()
   } catch {
-    throw new Error('That file is not an image harussh can read.')
+    throw new Error('That file is not an image Nyassha can read.')
   }
   const size = 128
   const w = img.naturalWidth || size
