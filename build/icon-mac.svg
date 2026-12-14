@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <path fill="#4F81FC" d="M285 100H739C841 100 924 183 924 285V739C924 841 841 924 739 924H285C183 924 100 841 100 739V285C100 183 183 100 285 100Z"/>
-  <g fill="none" stroke="#FFF" stroke-width="51.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M301.2 367.2L446 512L301.2 656.8"/>
-    <path d="M558.7 656.8H722.8"/>
+  <!-- macOS icon. Vector version of build/icon-mac.png (Nyassha Black Glow), measured from the approved artwork. -->
+  <defs>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="22.0"/>
+    </filter>
+  </defs>
+  <g transform="translate(512 512) scale(0.87381) translate(-626.5 -626.5)">
+    <rect x="155" y="155" width="943" height="943" rx="126" fill="none" stroke="#C9CDD4" stroke-width="10" opacity="0.6" filter="url(#glow)"/>
+    <rect x="155" y="155" width="943" height="943" rx="126" fill="#000"/>
+    <rect x="155" y="155" width="943" height="943" rx="126" fill="none" stroke="#DCDDE0" stroke-width="3"/>
+    <path fill="#FFF" d="M350.1 478.7L370.9 455.3A16.5 16.5 0 0 1 394.2 454.0L570.6 610.9A20.75 20.75 0 0 1 570.7 641.9L394.2 800.8A16.5 16.5 0 0 1 370.9 799.6L350.1 776.4A16.5 16.5 0 0 1 351.3 753.1L491.6 626.6L351.5 501.9A16.5 16.5 0 0 1 350.1 478.7Z"/>
+    <rect x="576" y="730" width="331" height="63" rx="12" fill="#FFF"/>
   </g>
 </svg>
