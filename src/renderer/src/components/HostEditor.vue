@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import type { AgentAccess, AuthMethod, Host, HostInput } from '../../../shared/types'
+import type { AgentAccess, AuthMethod, HostInput } from '../../../shared/types'
 import { api } from '../api'
 import { errorMessage } from '../files'
 import { iconPresets, resolveHostIcon } from '../hostIcons'
@@ -146,60 +146,38 @@ async function loadKey(): Promise<void> {
   }
 }
 
-function accessSaveError(e: unknown): string {
-  const message = errorMessage(e)
-  return message.includes('Unlock the system keychain')
-    ? 'Unlock the system keychain and reopen the editor to review your saved commands.'
-    : message
-}
+async function accessForSave(input: HostInput): Promise<AgentAccess | undefined> {
+  const draft = access.value
+  if (!draft) return
 
-async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Host> {
-  // On retry the host may already be saved and access may already be off.
-  const current = input.id ? (await api.getAgentAccess())[input.id] : undefined
-  // The store binds access to the SSH route, but a secret change alone keeps the same route.
-  const changingSecret =
-    input.password !== undefined || input.privateKey !== undefined || input.passphrase !== undefined
-  const revoke = targetEdited
-    ? (current?.enabled ?? (original?.enabled || changingSecret))
-    : original?.enabled && !draft.enabled
-  const enable = draft.enabled && (targetEdited || JSON.stringify(draft) !== JSON.stringify(original))
-
-  if (enable && !original && current?.allow.length) {
-    // The keychain may have been locked when the editor opened.
-    throw new Error('Saved commands are available again. Reopen this host to review them before enabling access.')
-  }
-  if (enable && original && current?.enabled && !targetEdited) {
-    // Preserve "Always allow" additions for this target only.
-    draft.allow.push(...current.allow.slice(original.allow.length))
-    if (draft.allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
+  if (draft.enabled) {
+    // After a target edit, switching back on is explicit consent even with identical rules.
+    if (!targetEdited && JSON.stringify(draft) === JSON.stringify(original)) return
+    if (draft.allow.some((entry) => !entry.command.trim()))
+      throw new Error('Enter a command or remove the empty entry.')
+  } else {
+    // The store disables access on a route change. Secrets alone don't change the route.
+    const host = props.draft
+    const routeChanged =
+      input.hostname !== host.hostname ||
+      input.port !== host.port ||
+      input.username !== host.username ||
+      input.auth !== host.auth ||
+      input.jumpHostId !== host.jumpHostId
+    const secretChanged =
+      input.password !== undefined || input.privateKey !== undefined || input.passphrase !== undefined
+    if (!original || routeChanged || (!original.enabled && !secretChanged)) return
   }
 
-  if (revoke && input.id) {
-    try {
-      await api.setAgentAccess(input.id, { enabled: false, allow: current?.allow ?? original?.allow ?? [] })
-    } catch (e) {
-      throw new Error('Host unchanged. Could not disable agent access. ' + accessSaveError(e), { cause: e })
-    }
-  }
+  // "Always allow" may have appended entries while the editor was open.
+  const latest = await api.getAgentAccess()
+  const saved = input.id ? (latest[input.id]?.allow ?? []) : []
+  if (!draft.enabled) return { enabled: false, allow: saved }
 
-  let host: Host
-  try {
-    host = await saveHost(input)
-  } catch (e) {
-    const status = revoke || current?.enabled === false ? 'Agent access is off. ' : ''
-    throw new Error('Could not save host. ' + status + errorMessage(e), { cause: e })
-  }
-
-  form.id = host.id
-  if (enable) {
-    try {
-      await api.setAgentAccess(host.id, draft)
-    } catch (e) {
-      const status = revoke || current?.enabled === false ? 'Agent access is off.' : 'Agent access was not updated.'
-      throw new Error('Host saved. ' + status + ' ' + accessSaveError(e), { cause: e })
-    }
-  }
-  return host
+  const allow = draft.allow.map((entry) => ({ ...entry }))
+  allow.push(...saved.slice(original?.allow.length ?? 0))
+  if (allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
+  return { enabled: true, allow }
 }
 
 async function submit(connect: boolean): Promise<void> {
@@ -210,15 +188,6 @@ async function submit(connect: boolean): Promise<void> {
   if (form.auth === 'key' && !secrets.privateKey && (!form.hasKey || cleared.privateKey))
     return void (error.value = 'Paste or load a private key.')
 
-  if (!access.value) return void (error.value = 'Load agent access before saving this host.')
-  const draft = {
-    enabled: access.value.enabled,
-    allow: access.value.enabled ? access.value.allow.map((entry) => ({ ...entry })) : []
-  }
-  if (draft.allow.some((entry) => !entry.command.trim())) {
-    error.value = 'Enter a command or remove the empty entry.'
-    return
-  }
   const input: HostInput = {
     id: form.id,
     label: form.label.trim(),
@@ -237,12 +206,12 @@ async function submit(connect: boolean): Promise<void> {
   }
   saving.value = true
   try {
-    const host = await saveWithAccess(input, draft)
+    const host = await saveHost(input, await accessForSave(input))
     state.editingHost = null
     if (connect) openHost(host)
   } catch (e) {
     if (targetEdited) resetAccess()
-    error.value = errorMessage(e)
+    error.value = 'Host not saved. ' + errorMessage(e)
   } finally {
     saving.value = false
   }
@@ -528,11 +497,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </section>
 
         <AgentAccessFields v-if="access" v-model="access" />
-        <p v-else-if="accessError" class="form-error">
-          Could not load agent access. {{ accessError }}
-          <button type="button" class="link" @click="loadAccess">Retry</button>
-        </p>
-        <p v-else class="hint">Loading agent access…</p>
+        <section v-else class="form-section">
+          <h3>Agent mode</h3>
+          <p v-if="accessError" class="hint warn" role="alert">
+            Agent access unavailable. {{ accessError }}
+            <button type="button" class="link" @click="loadAccess">Retry</button>
+          </p>
+          <p v-else class="hint">Loading agent access…</p>
+        </section>
       </form>
       <p v-if="accessReset && !access?.enabled" class="hint warn access-notice" role="status">
         <Icon name="shield" :size="13" />Connection details changed. Agent access will be off when you save. Check the
