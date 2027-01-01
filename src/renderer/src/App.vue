@@ -24,6 +24,7 @@ import TerminalSplit from './components/TerminalSplit.vue'
 import SftpTab from './components/SftpTab.vue'
 import HostEditor from './components/HostEditor.vue'
 import SnippetEditor from './components/SnippetEditor.vue'
+import AgentApprovals from './components/AgentApprovals.vue'
 import PromptDialog from './components/PromptDialog.vue'
 
 watch(
@@ -48,6 +49,7 @@ const backdrop = computed(() => {
 })
 
 function onKey(e: KeyboardEvent): void {
+  if (e.target instanceof Element && e.target.closest('dialog')) return
   const shortcut = matchShortcut(e)
   if (!shortcut) return
   e.preventDefault()
@@ -105,6 +107,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey, true))
       <HostEditor v-if="state.editingHost" :key="state.editingHost.id ?? 'new'" :draft="state.editingHost" />
     </Transition>
     <SnippetEditor v-if="state.editingSnippet" :draft="state.editingSnippet" />
+    <AgentApprovals />
     <PromptDialog v-if="state.prompts[0]" :key="state.prompts[0].id" :request="state.prompts[0]" />
   </div>
 </template>
