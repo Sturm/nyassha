@@ -179,11 +179,73 @@ test('every other change is kept only once it is on disk', () => {
   }
 })
 
+const noKeychain = (): never => {
+  throw new Error('no keychain')
+}
+
+describe('saved access that can’t be read', () => {
+  const sealed = (): unknown => (JSON.parse(readFileSync(dataFile(dir), 'utf8')) as Record<string, unknown>).agentAccess
+
+  test('is off, and setting another host after one failed read keeps it', () => {
+    decryptString.mockImplementationOnce(noKeychain)
+    const s = new Store(dir)
+    expect(s.getAgentAccess()).toEqual({})
+    s.setAgentAccess(viaId, ON)
+    for (const x of [s, new Store(dir)]) expect(x.getAgentAccess()).toEqual({ [id]: ON, [viaId]: ON })
+  })
+
+  test('is never overwritten, and deleting a host still works', () => {
+    const before = sealed()
+    const gone = store.saveHost({ ...input, hostname: 'gone' }).id
+    decryptString.mockImplementation(noKeychain)
+    const s = new Store(dir)
+    for (const access of [ON, OFF]) expect(() => s.setAgentAccess(viaId, access)).toThrow('can’t be read')
+    expect(s.getAgentAccess()).toEqual({})
+    s.deleteHost(gone)
+    expect(sealed()).toBe(before)
+
+    decryptString.mockReset()
+    expect(s.getAgentAccess()).toEqual({ [id]: ON })
+    s.setAgentAccess(viaId, ON)
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: ON, [viaId]: ON })
+  })
+
+  test('deleting its own host leaves nothing switched on', () => {
+    decryptString.mockImplementation(noKeychain)
+    const s = new Store(dir)
+    s.deleteHost(id)
+    decryptString.mockReset()
+    for (const x of [s, new Store(dir)]) {
+      expect(x.getHost(id)).toBeUndefined()
+      expect(x.getAgentAccess()[id]?.enabled).toBe(false)
+    }
+  })
+
+  test('damaged access is not overwritten either', () => {
+    const file = dataFile(dir)
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    writeFileSync(file, JSON.stringify({ ...data, agentAccess: 'enc:bm90IGpzb24=' }))
+    const s = new Store(dir)
+    expect(s.getAgentAccess()).toEqual({})
+    expect(() => s.setAgentAccess(id, ON)).toThrow('can’t be read')
+    expect(sealed()).toBe('enc:bm90IGpzb24=')
+  })
+
+  test('without a secret store, access works until the app quits and the saved one stays', () => {
+    const before = sealed()
+    isEncryptionAvailable.mockReturnValue(false)
+    decryptString.mockImplementation(noKeychain)
+    const s = new Store(dir)
+    s.setAgentAccess(viaId, ON)
+    expect(s.getAgentAccess()).toEqual({ [viaId]: ON })
+    s.deleteHost(viaId)
+    expect(s.getAgentAccess()).toEqual({})
+    expect(sealed()).toBe(before)
+  })
+})
+
 describe('access is off once the host leads elsewhere', () => {
   const OLD_RULES = { enabled: false, allow: ON.allow }
-  const noKeychain = (): never => {
-    throw new Error('no keychain')
-  }
 
   // The app can't read the access, so the editor shows it as off and has nothing to revoke.
   test.each([
