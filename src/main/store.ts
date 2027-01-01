@@ -184,10 +184,12 @@ export class Store {
     }
   }
 
-  private save(): void {
+  /** Given a changed copy, it only takes effect once it is on disk. */
+  private save(data = this.data): void {
     const tmp = this.file + '.tmp'
-    writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 })
+    writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
     renameSync(tmp, this.file)
+    this.data = data
   }
 
   private toPublic(h: StoredHost): Host {
@@ -284,14 +286,16 @@ export class Store {
   }
 
   deleteHost(id: string): void {
-    this.data.hosts = this.data.hosts.filter((h) => h.id !== id)
-    delete this.data.secrets[id]
+    const { [id]: _secrets, ...secrets } = this.data.secrets
+    const { [id]: _commands, ...commands } = this.data.commands
+    const hosts = this.data.hosts
+      .filter((h) => h.id !== id)
+      // Hosts that jumped through it connect directly again.
+      .map((h) => (h.jumpHostId === id ? { ...h, jumpHostId: '' } : h))
+    const data = { ...this.data, hosts, secrets, commands }
+    if (this.getAgentAccess()[id]) this.saveAgentAccess(id, undefined, data)
+    else this.save(data)
     delete this.sessionSecrets[id]
-    delete this.data.commands[id]
-    if (this.getAgentAccess()[id]) this.writeAgentAccess(id, undefined)
-    // Hosts that jumped through it connect directly again.
-    for (const h of this.data.hosts) if (h.jumpHostId === id) h.jumpHostId = ''
-    this.save()
   }
 
   // --- groups ---
@@ -363,16 +367,16 @@ export class Store {
 
   setAgentAccess(hostId: string, access: AgentAccess): AgentAccess {
     if (!this.getHost(hostId)) throw new Error('This host has been deleted.')
-    this.writeAgentAccess(hostId, access)
-    this.save()
+    this.saveAgentAccess(hostId, access, this.data)
     return access
   }
 
-  private writeAgentAccess(hostId: string, access: AgentAccess | undefined): void {
+  /** Saves `data` with the new access. If encrypting or writing fails, nothing changes. */
+  private saveAgentAccess(hostId: string, access: AgentAccess | undefined, data: DataFile): void {
     const { [hostId]: _old, ...all } = this.getAgentAccess()
     if (access) all[hostId] = access
+    this.save(this.secretsEncrypted ? { ...data, agentAccess: encrypt(JSON.stringify(all)) } : data)
     this.agentAccess = all
-    if (this.secretsEncrypted) this.data.agentAccess = encrypt(JSON.stringify(all))
   }
 
   // --- known hosts (TOFU) ---
