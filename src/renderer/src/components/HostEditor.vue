@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import type { AuthMethod, HostInput } from '../../../shared/types'
+import type { AgentAccess, AuthMethod, HostInput } from '../../../shared/types'
 import { api } from '../api'
 import { errorMessage } from '../files'
 import { iconPresets, resolveHostIcon } from '../hostIcons'
 import { addCustomIcon, hostColors, openHost, removeCustomIcon, saveHost, state, type HostDraft } from '../state'
+import AgentAccessFields from './AgentAccessFields.vue'
 import HostIcon from './HostIcon.vue'
 import Icon from './Icon.vue'
 
@@ -17,7 +18,22 @@ const cleared = reactive({ password: false, privateKey: false, passphrase: false
 const error = ref('')
 const saving = ref(false)
 
-const isNew = !props.draft.id
+const isNew = computed(() => !form.id)
+const access = ref<AgentAccess>()
+const accessError = ref('')
+let original: AgentAccess = { enabled: false, allow: [] }
+
+async function loadAccess(): Promise<void> {
+  accessError.value = ''
+  try {
+    if (form.id) original = (await api.getAgentAccess())[form.id] ?? original
+    access.value = structuredClone(original)
+  } catch (e) {
+    accessError.value = errorMessage(e)
+  }
+}
+onMounted(loadAccess)
+
 // A group typed via "+ New group" only exists once the host is saved into it.
 const groups = computed(() =>
   [...new Set([...state.groups, form.group.trim()].filter(Boolean))].sort((a, b) => a.localeCompare(b))
@@ -101,12 +117,24 @@ async function loadKey(): Promise<void> {
 }
 
 async function submit(connect: boolean): Promise<void> {
+  if (saving.value) return
   error.value = ''
   if (!form.hostname.trim()) return void (error.value = 'Enter a host address.')
   if (!form.username.trim()) return void (error.value = 'Enter a username.')
   if (form.auth === 'key' && !secrets.privateKey && (!form.hasKey || cleared.privateKey))
     return void (error.value = 'Paste or load a private key.')
 
+  // The host and its permissions have separate IPC calls. Never write an unloaded list.
+  const changes =
+    access.value && JSON.stringify(access.value) !== JSON.stringify(original)
+      ? { enabled: access.value.enabled, allow: access.value.allow.map((entry) => ({ ...entry })) }
+      : null
+  // A hidden, unfinished row must never prevent switching access off.
+  if (changes && !changes.enabled) changes.allow = changes.allow.filter((entry) => entry.command.trim())
+  if (changes?.allow.some((entry) => !entry.command.trim())) {
+    error.value = 'Enter a command or remove the empty entry.'
+    return
+  }
   const input: HostInput = {
     id: form.id,
     label: form.label.trim(),
@@ -125,7 +153,25 @@ async function submit(connect: boolean): Promise<void> {
   }
   saving.value = true
   try {
+    if (changes && form.id) {
+      // "Always allow" may have appended commands while this drawer was open.
+      const current = (await api.getAgentAccess())[form.id]
+      if (current) changes.allow.push(...current.allow.slice(original.allow.length))
+      if (changes.allow.length > 200) {
+        error.value = 'New approvals filled the allowlist. Remove a command before saving.'
+        return
+      }
+    }
     const host = await saveHost(input)
+    if (changes) {
+      form.id = host.id
+      try {
+        await api.setAgentAccess(host.id, changes)
+      } catch (e) {
+        error.value = 'Host saved. Could not save agent access: ' + errorMessage(e)
+        return
+      }
+    }
     state.editingHost = null
     if (connect) openHost(host)
   } catch (e) {
@@ -136,7 +182,7 @@ async function submit(connect: boolean): Promise<void> {
 }
 
 function close(): void {
-  state.editingHost = null
+  if (!saving.value) state.editingHost = null
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -155,7 +201,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button class="icon-btn" title="Close (Esc)" @click="close"><Icon name="x" /></button>
       </header>
 
-      <form class="drawer-body" @submit.prevent="submit(false)">
+      <form class="drawer-body" :inert="saving" @submit.prevent="submit(false)">
         <section class="form-section">
           <h3>Address</h3>
           <div class="field-row">
@@ -414,8 +460,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           </label>
         </section>
 
-        <p v-if="error" class="form-error">{{ error }}</p>
+        <AgentAccessFields v-if="access" v-model="access" />
+        <p v-else-if="accessError" class="form-error">
+          Could not load agent access. {{ accessError }}
+          <button type="button" class="link" @click="loadAccess">Retry</button>
+        </p>
+        <p v-else class="hint">Loading agent access…</p>
       </form>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
       <footer class="drawer-footer">
         <button class="btn" type="button" @click="close">Cancel</button>
