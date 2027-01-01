@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { CursorStyle } from '../../../shared/types'
 import { api, isMac, modLabel } from '../api'
 import { checkForUpdates, saveSettings, state } from '../state'
+import AgentSettings from './AgentSettings.vue'
 
 const fontSuggestions = [
   'Menlo, Monaco, monospace',
@@ -150,6 +151,8 @@ const shortcuts = [
         />
       </label>
     </div>
+
+    <AgentSettings />
 
     <div class="settings-section">
       <h3>Updates</h3>

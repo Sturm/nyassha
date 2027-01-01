@@ -2104,3 +2104,104 @@ kbd {
   color: var(--text-muted);
   user-select: text;
 }
+
+/* ---------- agent mode ---------- */
+
+.agent-access .toggle input {
+  display: block;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.agent-access .toggle input:focus-visible + .toggle-ui {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.agent-code {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 3px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  user-select: text;
+}
+
+.agent-rule,
+.agent-log article {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+}
+
+.agent-rule .agent-code {
+  max-height: 90px;
+  overflow-y: auto;
+}
+
+.agent-approval {
+  width: 580px;
+  max-height: calc(100vh - 64px);
+  padding: 0;
+  color: var(--text);
+}
+
+.agent-approval[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.agent-approval::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.agent-approval .modal-body {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  outline-offset: -2px;
+  outline-color: var(--accent-soft);
+}
+
+.agent-approval .field {
+  white-space: pre-wrap;
+}
+
+.agent-approval .form-error,
+.drawer > .form-error {
+  max-height: 20vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.agent-approval .hint {
+  margin: 0;
+}
+
+.agent-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-settings {
+  overflow-wrap: anywhere;
+}
+
+.agent-log {
+  max-height: 340px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.agent-log code {
+  white-space: pre-wrap;
+}

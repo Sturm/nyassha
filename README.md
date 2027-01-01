@@ -30,9 +30,6 @@ Nyassha checks for updates on start and every 6 hours, unless you turn that off 
 
 AI agents can list the hosts you open to them (`list_hosts`) and run commands there (`run_command`).
 
-> [!NOTE]
-> The screens for host access, approvals and the agent log are not in the app yet, so agents can't be given access to a host.
-
 Nyassha must be running. To connect Claude Code on macOS:
 
 ```bash
