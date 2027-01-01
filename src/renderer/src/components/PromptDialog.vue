@@ -26,7 +26,7 @@ function cancel(): void {
 }
 
 function onKey(e: KeyboardEvent): void {
-  if (e.key !== 'Escape') return
+  if (e.key !== 'Escape' || (e.target instanceof Element && e.target.closest('dialog'))) return
   e.preventDefault()
   e.stopPropagation()
   cancel()

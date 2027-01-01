@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import type { AuthMethod, HostInput } from '../../../shared/types'
+import type { AgentAccess, AuthMethod, Host, HostInput } from '../../../shared/types'
 import { api } from '../api'
 import { errorMessage } from '../files'
 import { iconPresets, resolveHostIcon } from '../hostIcons'
 import { addCustomIcon, hostColors, openHost, removeCustomIcon, saveHost, state, type HostDraft } from '../state'
+import AgentAccessFields from './AgentAccessFields.vue'
 import HostIcon from './HostIcon.vue'
 import Icon from './Icon.vue'
 
@@ -17,7 +18,22 @@ const cleared = reactive({ password: false, privateKey: false, passphrase: false
 const error = ref('')
 const saving = ref(false)
 
-const isNew = !props.draft.id
+const isNew = computed(() => !form.id)
+const access = ref<AgentAccess>()
+const accessError = ref('')
+let original: AgentAccess = { enabled: false, allow: [] }
+
+async function loadAccess(): Promise<void> {
+  accessError.value = ''
+  try {
+    if (form.id) original = (await api.getAgentAccess())[form.id] ?? original
+    access.value = structuredClone(original)
+  } catch (e) {
+    accessError.value = errorMessage(e)
+  }
+}
+onMounted(loadAccess)
+
 // A group typed via "+ New group" only exists once the host is saved into it.
 const groups = computed(() =>
   [...new Set([...state.groups, form.group.trim()].filter(Boolean))].sort((a, b) => a.localeCompare(b))
@@ -100,13 +116,92 @@ async function loadKey(): Promise<void> {
   }
 }
 
+function changesTarget(input: HostInput): boolean {
+  const host = state.hosts.find((h) => h.id === input.id)
+  return (
+    !host ||
+    host.hostname !== input.hostname ||
+    host.port !== input.port ||
+    host.username !== input.username ||
+    host.auth !== input.auth ||
+    host.jumpHostId !== input.jumpHostId ||
+    input.password !== undefined ||
+    input.privateKey !== undefined ||
+    input.passphrase !== undefined
+  )
+}
+
+// A disk error can reject setAgentAccess after the store has changed in memory.
+async function ensureAccessOff(id: string, disabled: AgentAccess): Promise<string> {
+  try {
+    const permissions = await api.getAgentAccess().catch(() => undefined)
+    if (!permissions || permissions[id]?.enabled) await api.setAgentAccess(id, disabled)
+    return 'Agent access is off.'
+  } catch (e) {
+    return 'Could not confirm agent access is off. Check permissions before retrying. ' + errorMessage(e)
+  }
+}
+
+async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Host> {
+  // On retry the host may already be saved and access may already be off.
+  const current = input.id ? (await api.getAgentAccess())[input.id] : undefined
+  const moving = changesTarget(input)
+  const revoke = current?.enabled && (moving || !draft.enabled)
+  const offBeforeSave = revoke || !current?.enabled
+  const enable = draft.enabled && (moving || !current?.enabled || JSON.stringify(draft) !== JSON.stringify(original))
+  const disabled = { enabled: false, allow: current?.allow ?? [] }
+
+  if (enable && current?.enabled && !moving) {
+    // Preserve "Always allow" additions for this target only.
+    draft.allow.push(...current.allow.slice(original.allow.length))
+    if (draft.allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
+  }
+
+  if (revoke && input.id) {
+    try {
+      await api.setAgentAccess(input.id, disabled)
+    } catch (e) {
+      throw new Error('Host unchanged. Could not disable agent access. ' + errorMessage(e), { cause: e })
+    }
+  }
+
+  let host: Host
+  try {
+    host = await saveHost(input)
+  } catch (e) {
+    const status = offBeforeSave ? 'Agent access is off. ' : ''
+    throw new Error('Could not save host. ' + status + errorMessage(e), { cause: e })
+  }
+
+  form.id = host.id
+  if (enable) {
+    try {
+      await api.setAgentAccess(host.id, draft)
+    } catch (e) {
+      const status = offBeforeSave ? (await ensureAccessOff(host.id, disabled)) + ' ' : ''
+      throw new Error('Host saved. Could not save agent access. ' + status + errorMessage(e), { cause: e })
+    }
+  }
+  return host
+}
+
 async function submit(connect: boolean): Promise<void> {
+  if (saving.value) return
   error.value = ''
   if (!form.hostname.trim()) return void (error.value = 'Enter a host address.')
   if (!form.username.trim()) return void (error.value = 'Enter a username.')
   if (form.auth === 'key' && !secrets.privateKey && (!form.hasKey || cleared.privateKey))
     return void (error.value = 'Paste or load a private key.')
 
+  if (!access.value) return void (error.value = 'Load agent access before saving this host.')
+  const draft = {
+    enabled: access.value.enabled,
+    allow: access.value.enabled ? access.value.allow.map((entry) => ({ ...entry })) : []
+  }
+  if (draft.allow.some((entry) => !entry.command.trim())) {
+    error.value = 'Enter a command or remove the empty entry.'
+    return
+  }
   const input: HostInput = {
     id: form.id,
     label: form.label.trim(),
@@ -125,18 +220,18 @@ async function submit(connect: boolean): Promise<void> {
   }
   saving.value = true
   try {
-    const host = await saveHost(input)
+    const host = await saveWithAccess(input, draft)
     state.editingHost = null
     if (connect) openHost(host)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value = errorMessage(e)
   } finally {
     saving.value = false
   }
 }
 
 function close(): void {
-  state.editingHost = null
+  if (!saving.value) state.editingHost = null
 }
 
 function onKey(e: KeyboardEvent): void {
@@ -155,7 +250,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button class="icon-btn" title="Close (Esc)" @click="close"><Icon name="x" /></button>
       </header>
 
-      <form class="drawer-body" @submit.prevent="submit(false)">
+      <form class="drawer-body" :inert="saving" @submit.prevent="submit(false)">
         <section class="form-section">
           <h3>Address</h3>
           <div class="field-row">
@@ -414,8 +509,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           </label>
         </section>
 
-        <p v-if="error" class="form-error">{{ error }}</p>
+        <AgentAccessFields v-if="access" v-model="access" />
+        <p v-else-if="accessError" class="form-error">
+          Could not load agent access. {{ accessError }}
+          <button type="button" class="link" @click="loadAccess">Retry</button>
+        </p>
+        <p v-else class="hint">Loading agent access…</p>
       </form>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
       <footer class="drawer-footer">
         <button class="btn" type="button" @click="close">Cancel</button>
