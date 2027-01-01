@@ -49,6 +49,8 @@ interface DataFile {
 const MAX_HISTORY = 200
 const MAX_COMMANDS = 500
 const MAX_ICONS = 200
+const ACCESS_UNREADABLE =
+  'The saved agent access can’t be read, so it can’t be shown or changed now. Unlock the system keychain and try again.'
 
 // Snippets every install starts with. Each is added once; the user may edit or delete it.
 const DEFAULT_SNIPPETS: Snippet[] = [
@@ -226,7 +228,11 @@ export class Store {
     return out
   }
 
-  saveHost(input: HostInput): Host {
+  /**
+   * Saves a host, and its agent access if given, in one write: both or nothing. Without `access`
+   * its entry stays, but is switched off for good when the host now leads elsewhere.
+   */
+  saveHost(input: HostInput, access?: AgentAccess): Host {
     const { password, privateKey, passphrase, ...fields } = input
     const id = input.id ?? randomUUID()
     const existing = this.getHost(id)
@@ -256,7 +262,11 @@ export class Store {
     apply('passphrase', passphrase)
 
     // Keep a group typed in the host editor even after its hosts move out.
-    this.save({ hosts, groups: this.withGroup(host.group), secrets: { ...this.data.secrets, [id]: secrets } })
+    const change = { hosts, groups: this.withGroup(host.group), secrets: { ...this.data.secrets, [id]: secrets } }
+    if (access) this.saveWithAccess(change, { ...this.accessAfter(hosts), ...this.boundAccess(id, access, hosts) })
+    else if (this.agentTarget(id) === this.agentTarget(id, hosts)) this.save(change)
+    // Access that can't be read stays as it is: it's off for the new target anyway.
+    else this.saveWithAccess(change, this.storedAgentAccess() && this.accessAfter(hosts))
     this.sessionSecrets[id] = session
     return this.toPublic(host)
   }
@@ -292,8 +302,9 @@ export class Store {
       .map((h) => (h.jumpHostId === id ? { ...h, jumpHostId: '' } : h))
     const change = { hosts, secrets, commands }
     // Access that can't be read stays as it is: without its host, the entry is off.
-    if (this.storedAgentAccess()?.[id]) this.saveAgentAccess(id, undefined, change)
-    else this.save(change)
+    const access = this.storedAgentAccess() && this.accessAfter(hosts)
+    if (access) delete access[id]
+    this.saveWithAccess(change, access)
     delete this.sessionSecrets[id]
   }
 
@@ -350,12 +361,12 @@ export class Store {
   // --- agent access ---
 
   /** Where connecting to a host really leads: its login and address, then the same for each jump host. */
-  agentTarget(hostId: string): string {
+  agentTarget(hostId: string, hosts = this.data.hosts): string {
     const chain: string[][] = []
     const seen = new Set<string>()
     let id: string | undefined = hostId
     while (id) {
-      const h = this.getHost(id)
+      const h = hosts.find((x) => x.id === id)
       // A deleted jump host or a loop, neither of which can connect.
       if (!h || seen.has(id)) {
         chain.push([id])
@@ -368,8 +379,17 @@ export class Store {
     return JSON.stringify(chain)
   }
 
-  /** Access set for another target than the host has now is off, however the host was changed. */
+  /** For the user: throws when the saved access can't be read, so nobody takes it for empty. */
   getAgentAccess(): Record<string, AgentAccess> {
+    if (!this.storedAgentAccess()) throw new Error(ACCESS_UNREADABLE)
+    return this.effectiveAgentAccess()
+  }
+
+  /**
+   * For the rules: access that can't be read, or was set for another target than the host
+   * has now, is off.
+   */
+  effectiveAgentAccess(): Record<string, AgentAccess> {
     return Object.fromEntries(
       Object.entries(this.storedAgentAccess() ?? {}).map(([id, { enabled, allow, target }]) => [
         id,
@@ -381,7 +401,7 @@ export class Store {
   /**
    * undefined = there is saved access, but it can't be read now (e.g. a locked keychain).
    * It counts as off, is tried again next time and must not be overwritten.
-   * Without an OS secret store access lasts until the app quits.
+   * Without an OS secret store access starts empty, lasts until the app quits and is never written.
    */
   private storedAgentAccess(): Record<string, StoredAgentAccess> | undefined {
     if (this.agentAccess) return this.agentAccess
@@ -392,28 +412,38 @@ export class Store {
       return (this.agentAccess = storedAgentAccessMap.parse(JSON.parse(decrypt(raw) ?? '')))
     } catch {
       console.error('Could not read agent access, all hosts are off for agents.')
-      return undefined
+      return this.secretsEncrypted ? undefined : (this.agentAccess = {})
     }
   }
 
   setAgentAccess(hostId: string, access: AgentAccess): AgentAccess {
     if (!this.getHost(hostId)) throw new Error('This host has been deleted.')
-    this.saveAgentAccess(hostId, access)
+    this.saveWithAccess({}, { ...this.accessAfter(this.data.hosts), ...this.boundAccess(hostId, access) })
     return access
   }
 
-  /** Saves the new access along with `change`. */
-  private saveAgentAccess(hostId: string, access: AgentAccess | undefined, change: Partial<DataFile> = {}): void {
+  private boundAccess(hostId: string, access: AgentAccess, hosts = this.data.hosts): Record<string, StoredAgentAccess> {
+    return { [hostId]: { ...access, target: this.agentTarget(hostId, hosts) } }
+  }
+
+  /** All access once `hosts` are saved: off for good, with its rules kept, where the target is or becomes another. */
+  private accessAfter(hosts: StoredHost[]): Record<string, StoredAgentAccess> {
     const stored = this.storedAgentAccess()
-    if (!stored && this.secretsEncrypted) {
-      throw new Error(
-        'The saved agent access of your hosts can’t be read, so nothing was changed. Unlock the system keychain and try again.'
-      )
-    }
-    const { [hostId]: _old, ...all } = stored ?? {}
-    if (access) all[hostId] = { ...access, target: this.agentTarget(hostId) }
-    this.save(this.secretsEncrypted ? { ...change, agentAccess: encrypt(JSON.stringify(all)) } : change)
-    this.agentAccess = all
+    if (!stored) throw new Error(ACCESS_UNREADABLE)
+    return Object.fromEntries(
+      Object.entries(stored).map(([id, entry]) => {
+        const same = entry.target === this.agentTarget(id) && entry.target === this.agentTarget(id, hosts)
+        return [id, { ...entry, enabled: entry.enabled && same }]
+      })
+    )
+  }
+
+  /** One write for both. Access is left alone if it's undefined or the same as before. */
+  private saveWithAccess(change: Partial<DataFile>, access: Record<string, StoredAgentAccess> | undefined): void {
+    const json = JSON.stringify(access)
+    const write = access && this.secretsEncrypted && json !== JSON.stringify(this.agentAccess)
+    this.save(write ? { ...change, agentAccess: encrypt(json) } : change)
+    if (access) this.agentAccess = access
   }
 
   // --- known hosts (TOFU) ---

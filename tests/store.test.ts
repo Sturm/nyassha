@@ -114,7 +114,8 @@ describe.each(Object.keys(failures))('when %s fails', (kind) => {
   test('editing or adding a host changes nothing, and editing again works', () => {
     const edited = { ...input, id, hostname: 'new', group: 'typed', password: 'other' }
     expectUnchanged(() => store.saveHost(edited))
-    expectUnchanged(() => store.saveHost({ ...input, hostname: 'added', group: 'typed' }))
+    expectUnchanged(() => store.saveHost(edited, OFF))
+    expectUnchanged(() => store.saveHost({ ...input, hostname: 'added', group: 'typed' }, ON))
     store.saveHost(edited)
     for (const s of [store, new Store(dir)]) {
       expect(s.getHost(id)).toMatchObject({ hostname: 'new', group: 'typed' })
@@ -189,7 +190,7 @@ describe('saved access that can’t be read', () => {
   test('is off, and setting another host after one failed read keeps it', () => {
     decryptString.mockImplementationOnce(noKeychain)
     const s = new Store(dir)
-    expect(s.getAgentAccess()).toEqual({})
+    expect(() => s.getAgentAccess()).toThrow('can’t be read')
     s.setAgentAccess(viaId, ON)
     for (const x of [s, new Store(dir)]) expect(x.getAgentAccess()).toEqual({ [id]: ON, [viaId]: ON })
   })
@@ -200,7 +201,8 @@ describe('saved access that can’t be read', () => {
     decryptString.mockImplementation(noKeychain)
     const s = new Store(dir)
     for (const access of [ON, OFF]) expect(() => s.setAgentAccess(viaId, access)).toThrow('can’t be read')
-    expect(s.getAgentAccess()).toEqual({})
+    expect(() => s.getAgentAccess()).toThrow('can’t be read')
+    expect(s.effectiveAgentAccess()).toEqual({})
     s.deleteHost(gone)
     expect(sealed()).toBe(before)
 
@@ -226,7 +228,7 @@ describe('saved access that can’t be read', () => {
     const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
     writeFileSync(file, JSON.stringify({ ...data, agentAccess: 'enc:bm90IGpzb24=' }))
     const s = new Store(dir)
-    expect(s.getAgentAccess()).toEqual({})
+    expect(() => s.getAgentAccess()).toThrow('can’t be read')
     expect(() => s.setAgentAccess(id, ON)).toThrow('can’t be read')
     expect(sealed()).toBe('enc:bm90IGpzb24=')
   })
@@ -241,6 +243,75 @@ describe('saved access that can’t be read', () => {
     s.deleteHost(viaId)
     expect(s.getAgentAccess()).toEqual({})
     expect(sealed()).toBe(before)
+  })
+})
+
+describe('a host saved together with its access', () => {
+  const RULE = { command: 'uptime', pty: false, stdin: '' }
+  const file = (): string => readFileSync(dataFile(dir), 'utf8')
+
+  test('is one write, for a new host and a new target', () => {
+    const access = { enabled: true, allow: [RULE] }
+    encryptString.mockClear()
+    const added = store.saveHost({ ...input, password: undefined, hostname: 'added' }, access).id
+    // Once for everything: the access of all hosts is sealed together.
+    expect(encryptString).toHaveBeenCalledTimes(1)
+    store.saveHost({ ...input, id, hostname: 'new' }, access)
+    for (const s of [store, new Store(dir)]) {
+      expect(s.getHost(id)!.hostname).toBe('new')
+      expect(s.getAgentAccess()).toEqual({ [id]: access, [added]: access })
+    }
+  })
+
+  test('without access, other edits leave the entry and the keychain alone', () => {
+    encryptString.mockClear()
+    const before = (JSON.parse(file()) as Record<string, unknown>).agentAccess
+    store.saveHost({ ...input, id, label: 'name', password: undefined })
+    expect(encryptString).not.toHaveBeenCalled()
+    expect((JSON.parse(file()) as Record<string, unknown>).agentAccess).toBe(before)
+  })
+
+  test('going back to the old target does not switch access on again', () => {
+    store.setAgentAccess(viaId, ON)
+    store.saveHost({ ...input, id, hostname: 'new' })
+    store.saveHost({ ...input, id })
+    const off = { enabled: false, allow: ON.allow }
+    // The same for a host that jumps through it.
+    for (const s of [store, new Store(dir)]) expect(s.getAgentAccess()).toEqual({ [id]: off, [viaId]: off })
+  })
+
+  test('nor when the access could not be read at the first change', () => {
+    decryptString.mockImplementationOnce(noKeychain)
+    const s = new Store(dir)
+    s.saveHost({ ...input, id, hostname: 'new' })
+    s.saveHost({ ...input, id })
+    for (const x of [s, new Store(dir)]) expect(x.getAgentAccess()[id]).toEqual({ enabled: false, allow: ON.allow })
+  })
+
+  test('nothing changes while the saved access can’t be read', () => {
+    const before = file()
+    decryptString.mockImplementation(noKeychain)
+    const s = new Store(dir)
+    for (const access of [ON, OFF]) {
+      expect(() => s.saveHost({ ...input, id, hostname: 'new', password: 'x' }, access)).toThrow('can’t be read')
+      expect(() => s.saveHost({ ...input, hostname: 'added' }, access)).toThrow('can’t be read')
+    }
+    expect(s.getHosts()).toHaveLength(2)
+    expect(s.getHost(id)!.hostname).toBe('old')
+    expect(file()).toBe(before)
+    // Without access the host can still be edited.
+    s.saveHost({ ...input, id, label: 'name', password: undefined })
+    decryptString.mockReset()
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: ON })
+  })
+
+  test('two failed reads and a third that works can’t lose the rules', () => {
+    decryptString.mockImplementationOnce(noKeychain).mockImplementationOnce(noKeychain)
+    const s = new Store(dir)
+    // Opening the editor, then reading again: errors, not "no rules".
+    expect(() => s.getAgentAccess()).toThrow('can’t be read')
+    expect(() => s.getAgentAccess()).toThrow('can’t be read')
+    expect(s.getAgentAccess()).toEqual({ [id]: ON })
   })
 })
 
@@ -260,7 +331,7 @@ describe('access is off once the host leads elsewhere', () => {
   ])('address changed after %s', (_name, breakStore) => {
     breakStore()
     const broken = new Store(dir)
-    expect(broken.getAgentAccess()).toEqual({})
+    expect(broken.effectiveAgentAccess()).toEqual({})
     broken.saveHost({ ...input, id, hostname: 'new', password: undefined })
 
     decryptString.mockReset()

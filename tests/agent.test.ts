@@ -470,6 +470,18 @@ test('time and output are limited', async () => {
   expect(big.stdout.endsWith('THE END')).toBe(true)
 })
 
+test('access that can’t be read is off', async () => {
+  const id = openHost([DEPLOY])
+  const file = join(dir, 'nyassha-data.json')
+  const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  writeFileSync(file, JSON.stringify({ ...data, agentAccess: 'enc:bm90IGpzb24=' }))
+  store = new Store(dir)
+  server.close()
+  await start(400)
+  expect(JSON.parse((await mcp.call('list_hosts')).content[0].text)).toEqual({ hosts: [] })
+  expect(await mcp.fail({ host: id, command: `deploy ${HASH}`, pty: true, stdin: 'y\n' })).toContain('no access')
+})
+
 test('a closed app gives a clear error', async () => {
   server.close()
   expect(await mcp.fail({ host: 'x', command: 'id' })).toContain('Nyassha is not running')
@@ -488,7 +500,7 @@ test('access survives a restart, is unreadable in the file and ends with the hos
   const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
   for (const forged of [{ [id]: { enabled: true, allow: [] } }, 'enc:bm90IGpzb24=', '{"x":{"enabled":true}}']) {
     writeFileSync(file, JSON.stringify({ ...data, agentAccess: forged }))
-    expect(new Store(dir).getAgentAccess()).toEqual({})
+    expect(new Store(dir).effectiveAgentAccess()).toEqual({})
   }
 })
 

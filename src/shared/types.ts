@@ -343,7 +343,11 @@ export interface NyasshaApi {
   platform: 'darwin' | 'win32' | 'linux' | (string & {})
   getData(): Promise<AppData>
 
-  saveHost(input: HostInput): Promise<Host>
+  // One write for the host and its agent access; if it rejects, neither has changed.
+  // `access` replaces the whole entry and is tied to the host as saved here. It rejects
+  // when the saved access can't be read. Without `access` the entry is left alone, but
+  // switched off for good (rules kept) when the host now leads elsewhere.
+  saveHost(input: HostInput, access?: AgentAccess): Promise<Host>
   deleteHost(id: string): Promise<void>
   readKeyFile(): Promise<string | null>
   // Group changes return the hosts they moved and the new list of groups.
@@ -409,7 +413,8 @@ export interface NyasshaApi {
   answerPrompt(id: string, answers: string[] | null): void
 
   getAgentStatus(): Promise<AgentStatus>
-  // Per host id; hosts that were never set up are missing (= off).
+  // Per host id; hosts that were never set up are missing (= off). Rejects when the
+  // saved access can't be read, e.g. a locked keychain; calling it again tries again.
   getAgentAccess(): Promise<Record<string, AgentAccess>>
   setAgentAccess(hostId: string, access: AgentAccess): Promise<AgentAccess>
   // Waiting approvals, for a window opened after they were requested.

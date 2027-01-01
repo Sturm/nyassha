@@ -50,11 +50,11 @@ export class AgentService {
   }
 
   private enabledHost(id: string): StoredHost | undefined {
-    return this.store.getAgentAccess()[id]?.enabled ? this.store.getHost(id) : undefined
+    return this.store.effectiveAgentAccess()[id]?.enabled ? this.store.getHost(id) : undefined
   }
 
   private listHosts(): unknown {
-    const access = this.store.getAgentAccess()
+    const access = this.store.effectiveAgentAccess()
     const hosts = this.store.getHosts().filter((h) => access[h.id]?.enabled)
     return {
       hosts: hosts.map((h) => ({
@@ -87,7 +87,7 @@ export class AgentService {
       }
       if (host) {
         const target = this.store.agentTarget(hostId)
-        const listed = isAllowed(this.store.getAgentAccess()[hostId]!.allow, cmd)
+        const listed = isAllowed(this.store.effectiveAgentAccess()[hostId]!.allow, cmd)
         entry.decision = listed ? 'allowed' : await this.askUser(host, cmd, signal)
         // While the question was open, the host may have been switched off or deleted, or it or a
         // jump host may now lead elsewhere. The user approved the command for the old target only.

@@ -1,5 +1,6 @@
 import { computed, reactive } from 'vue'
 import type {
+  AgentAccess,
   CommandEntry,
   CustomIcon,
   GroupsUpdate,
@@ -446,8 +447,8 @@ export function editHost(host: Host): void {
   state.editingHost = { ...rest }
 }
 
-export async function saveHost(input: HostInput): Promise<Host> {
-  const host = await api.saveHost(input)
+export async function saveHost(input: HostInput, access?: AgentAccess): Promise<Host> {
+  const host = await api.saveHost(input, access)
   const idx = state.hosts.findIndex((h) => h.id === host.id)
   if (idx >= 0) state.hosts[idx] = host
   else state.hosts.push(host)

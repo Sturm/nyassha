@@ -11,7 +11,7 @@ const api: NyasshaApi = {
   platform: process.platform,
   getData: () => ipcRenderer.invoke('data:get'),
 
-  saveHost: (input) => ipcRenderer.invoke('hosts:save', input),
+  saveHost: (input, access) => ipcRenderer.invoke('hosts:save', input, access),
   deleteHost: (id) => ipcRenderer.invoke('hosts:delete', id),
   readKeyFile: () => ipcRenderer.invoke('hosts:readKeyFile'),
   setHostGroup: (ids, group) => ipcRenderer.invoke('hosts:setGroup', ids, group),

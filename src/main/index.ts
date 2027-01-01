@@ -185,7 +185,9 @@ function registerIpc(): void {
     secretsEncrypted: store.secretsEncrypted
   }))
 
-  handle('hosts:save', z.tuple([schema.hostInput]), (input) => store.saveHost(input))
+  handle('hosts:save', z.tuple([schema.hostInput, schema.agentAccess.optional()]), (input, access) =>
+    store.saveHost(input, access)
+  )
   handle('hosts:delete', z.tuple([schema.id]), (id) => store.deleteHost(id))
   const group = z.string().max(200)
   handle('hosts:setGroup', z.tuple([z.array(schema.id).max(10_000), group]), (ids, name) => store.setGroup(ids, name))
