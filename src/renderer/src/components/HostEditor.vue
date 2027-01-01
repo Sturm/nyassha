@@ -148,34 +148,33 @@ async function loadKey(): Promise<void> {
 
 async function accessForSave(input: HostInput): Promise<AgentAccess | undefined> {
   const draft = access.value
-  if (!draft) return
+  const host = props.draft
+  const routeChanged =
+    input.hostname !== host.hostname ||
+    input.port !== host.port ||
+    input.username !== host.username ||
+    input.auth !== host.auth ||
+    input.jumpHostId !== host.jumpHostId
 
-  if (draft.enabled) {
+  if (draft?.enabled) {
     // After a target edit, switching back on is explicit consent even with identical rules.
     if (!targetEdited && JSON.stringify(draft) === JSON.stringify(original)) return
     if (draft.allow.some((entry) => !entry.command.trim()))
       throw new Error('Enter a command or remove the empty entry.')
   } else {
-    // The store disables access on a route change. Secrets alone don't change the route.
-    const host = props.draft
-    const routeChanged =
-      input.hostname !== host.hostname ||
-      input.port !== host.port ||
-      input.username !== host.username ||
-      input.auth !== host.auth ||
-      input.jumpHostId !== host.jumpHostId
+    // The store disables access on a route change. For secrets alone, retry even a failed initial read.
     const secretChanged =
       input.password !== undefined || input.privateKey !== undefined || input.passphrase !== undefined
-    if (!original || routeChanged || (!original.enabled && !secretChanged)) return
+    if (!input.id || routeChanged || (!original?.enabled && !secretChanged)) return
   }
 
-  // "Always allow" may have appended entries while the editor was open.
   const latest = await api.getAgentAccess()
-  const saved = input.id ? (latest[input.id]?.allow ?? []) : []
-  if (!draft.enabled) return { enabled: false, allow: saved }
+  const saved = input.id ? latest[input.id] : undefined
+  if (!draft?.enabled) return saved && { enabled: false, allow: saved.allow }
 
   const allow = draft.allow.map((entry) => ({ ...entry }))
-  allow.push(...saved.slice(original?.allow.length ?? 0))
+  // Concurrent "Always allow" approvals belong only to the route they were granted for.
+  if (!routeChanged && saved) allow.push(...saved.allow.slice(original?.allow.length ?? 0))
   if (allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
   return { enabled: true, allow }
 }
