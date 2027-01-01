@@ -1,9 +1,8 @@
 import { safeStorage, type Rectangle } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { z } from 'zod'
 import { dataFile } from './legacy'
-import { agentAccess } from './schemas'
+import { storedAgentAccessMap, type StoredAgentAccess } from './schemas'
 import type {
   AgentAccess,
   CommandEntry,
@@ -113,7 +112,7 @@ export class Store {
   readonly secretsEncrypted = safeStorage.isEncryptionAvailable()
   private sessionSecrets: Record<string, Secrets> = {}
   // Decrypted on first use, so the keychain isn't touched at startup.
-  private agentAccess: Record<string, AgentAccess> | undefined
+  private agentAccess: Record<string, StoredAgentAccess> | undefined
 
   constructor(dir: string) {
     this.file = dataFile(dir)
@@ -293,7 +292,7 @@ export class Store {
       // Hosts that jumped through it connect directly again.
       .map((h) => (h.jumpHostId === id ? { ...h, jumpHostId: '' } : h))
     const data = { ...this.data, hosts, secrets, commands }
-    if (this.getAgentAccess()[id]) this.saveAgentAccess(id, undefined, data)
+    if (this.storedAgentAccess()[id]) this.saveAgentAccess(id, undefined, data)
     else this.save(data)
     delete this.sessionSecrets[id]
   }
@@ -350,14 +349,43 @@ export class Store {
 
   // --- agent access ---
 
-  /** Anything unreadable counts as off. Without an OS secret store it lasts until the app quits. */
+  /** Where connecting to a host really leads: its login and address, then the same for each jump host. */
+  agentTarget(hostId: string): string {
+    const chain: string[][] = []
+    const seen = new Set<string>()
+    let id: string | undefined = hostId
+    while (id) {
+      const h = this.getHost(id)
+      // A deleted jump host or a loop, neither of which can connect.
+      if (!h || seen.has(id)) {
+        chain.push([id])
+        break
+      }
+      seen.add(id)
+      chain.push([id, h.hostname, String(h.port), h.username, h.auth])
+      id = h.jumpHostId
+    }
+    return JSON.stringify(chain)
+  }
+
+  /** Access set for another target than the host has now is off, however the host was changed. */
   getAgentAccess(): Record<string, AgentAccess> {
+    return Object.fromEntries(
+      Object.entries(this.storedAgentAccess()).map(([id, { enabled, allow, target }]) => [
+        id,
+        { enabled: enabled && target === this.agentTarget(id), allow }
+      ])
+    )
+  }
+
+  /** Anything unreadable counts as off. Without an OS secret store it lasts until the app quits. */
+  private storedAgentAccess(): Record<string, StoredAgentAccess> {
     if (!this.agentAccess) {
       const raw: unknown = this.data.agentAccess
       this.agentAccess = {}
       try {
         const json = typeof raw === 'string' && raw.startsWith('enc:') && decrypt(raw)
-        if (json) this.agentAccess = z.record(z.string(), agentAccess).parse(JSON.parse(json))
+        if (json) this.agentAccess = storedAgentAccessMap.parse(JSON.parse(json))
       } catch {
         console.error('Could not read agent access, all hosts are off for agents.')
       }
@@ -373,8 +401,8 @@ export class Store {
 
   /** Saves `data` with the new access. If encrypting or writing fails, nothing changes. */
   private saveAgentAccess(hostId: string, access: AgentAccess | undefined, data: DataFile): void {
-    const { [hostId]: _old, ...all } = this.getAgentAccess()
-    if (access) all[hostId] = access
+    const { [hostId]: _old, ...all } = this.storedAgentAccess()
+    if (access) all[hostId] = { ...access, target: this.agentTarget(hostId) }
     this.save(this.secretsEncrypted ? { ...data, agentAccess: encrypt(JSON.stringify(all)) } : data)
     this.agentAccess = all
   }

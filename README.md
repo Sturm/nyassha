@@ -44,6 +44,7 @@ The AppImage and the portable `.exe` can't run the MCP server.
 ### Security
 
 - **Off by default:** agents can use only the hosts you enable.
+- **Tied to the target:** access turns off when the address, port, username or login method of the host or any of its jump hosts changes, or when it gets another jump host. Check the host and enable it again.
 - **Approval:** every command needs your approval unless it is on the host's allowlist. No answer within 2 minutes means no.
 - **Allowlist:** an entry must match the whole command, its input and whether it runs in a terminal. The only placeholder, `{hash}`, matches exactly 40 hex characters.
 - **Shared access:** any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.

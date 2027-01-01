@@ -277,6 +277,53 @@ test('switching the host off while the question is open refuses the command', as
   expect(host.commands).toEqual([])
 })
 
+describe('while the question is open', () => {
+  let id: string
+  let jumpId: string
+  const edit = (hostId: string, patch: Partial<HostInput>): void => {
+    const { createdAt: _createdAt, lastConnectedAt: _last, ...fields } = store.getHost(hostId)!
+    store.saveHost({ ...fields, icon: '', jumpHostId: fields.jumpHostId ?? '', ...patch })
+  }
+  const runAfter = (change: () => void): void => {
+    onApproval = (a) => {
+      change()
+      service.answer(a.id, true)
+    }
+  }
+
+  beforeEach(() => {
+    id = openHost()
+    jumpId = addHost(host.port, 'bastion')
+  })
+
+  test.each([
+    ['the host', () => edit(id, { username: 'root' })],
+    ['its jump host', () => edit(jumpId, { username: 'root' })]
+  ])('a new target for %s refuses the command, even if opened again', async (_name, change) => {
+    edit(id, { jumpHostId: jumpId })
+    store.setAgentAccess(id, { enabled: true, allow: [] })
+    runAfter(change)
+    expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
+    expect(JSON.parse((await mcp.call('list_hosts')).content[0].text)).toEqual({ hosts: [] })
+
+    store.setAgentAccess(id, { enabled: true, allow: [] })
+    runAfter(() => {
+      edit(jumpId, { hostname: 'localhost' })
+      store.setAgentAccess(id, { enabled: true, allow: [] })
+    })
+    expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
+    expect(host.commands).toEqual([])
+  })
+
+  test('connecting to the host or renaming it does not matter', async () => {
+    runAfter(() => {
+      store.touchHost(id)
+      edit(id, { label: 'renamed' })
+    })
+    expect(await mcp.run({ host: id, command: 'id' })).toMatchObject({ stdout: 'out\n' })
+  })
+})
+
 test('a canceled request closes its question', async () => {
   const id = openHost()
   const asked = new Promise<void>((resolve) => (onApproval = () => resolve()))
@@ -313,8 +360,11 @@ describe('jump hosts', () => {
     const jumpId = addHost(jump.port, label)
     store.saveHost({ ...saved(jumpId), hostname: 'localhost', ...patch })
     store.saveHost({ ...saved(id), jumpHostId: jumpId })
+    open()
     return jumpId
   }
+  /** Access ends when the host or a jump host changes, so it's set again. */
+  const open = (): unknown => store.setAgentAccess(id, { enabled: true, allow: [ID] })
   function saved(hostId: string): HostInput {
     const { createdAt: _createdAt, lastConnectedAt: _last, ...fields } = store.getHost(hostId)!
     return { ...fields, icon: '', jumpHostId: fields.jumpHostId ?? '' }
@@ -380,11 +430,13 @@ describe('jump hosts', () => {
     const first = addHost(1, label)
     store.saveHost({ ...saved(first), hostname: 'localhost' })
     store.saveHost({ ...saved(second), jumpHostId: first })
+    open()
     await refused('through its jump host', `Jump host ${name}: Jump host ${name}`)
 
     // The jump host works but can't reach the target.
     jumpThrough(label)
     store.saveHost({ ...saved(id), port: 1 })
+    open()
     await refused('through its jump host', `${name} could not reach`)
     expect(host.commands).toEqual([])
     twoFactor.close()

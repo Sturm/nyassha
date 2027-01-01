@@ -59,10 +59,16 @@ const agentCommand = {
   stdin: visible(64 * 1024)
 }
 
-export const agentAccess: z.ZodType<AgentAccess> = z.strictObject({
+const access = {
   enabled: z.boolean(),
   allow: z.array(z.strictObject(agentCommand)).max(200)
-})
+}
+export const agentAccess: z.ZodType<AgentAccess> = z.strictObject(access)
+
+// As saved: with the target it was set for. Entries from before `target` existed are off.
+const storedAgentAccess = z.strictObject({ ...access, target: z.string().exactOptional() })
+export type StoredAgentAccess = z.output<typeof storedAgentAccess>
+export const storedAgentAccessMap = z.record(z.string(), storedAgentAccess)
 
 // Requests from the MCP bridge, or from anything else that can open the agent socket.
 export const agentRequest = z.discriminatedUnion('method', [

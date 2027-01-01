@@ -55,7 +55,7 @@ export class AgentService {
 
   private listHosts(): unknown {
     const access = this.store.getAgentAccess()
-    const hosts = this.store.getHosts().filter((h) => this.enabledHost(h.id))
+    const hosts = this.store.getHosts().filter((h) => access[h.id]?.enabled)
     return {
       hosts: hosts.map((h) => ({
         id: h.id,
@@ -73,7 +73,7 @@ export class AgentService {
     if (this.active >= MAX_ACTIVE) throw new Error('Too many commands at once. Wait for the others to finish.')
     this.active++
     try {
-      const host = this.enabledHost(hostId)
+      let host = this.enabledHost(hostId)
       const entry: AgentLogEntry = {
         id: randomUUID(),
         at: Date.now(),
@@ -86,10 +86,14 @@ export class AgentService {
         exitCode: null
       }
       if (host) {
+        const target = this.store.agentTarget(hostId)
         const listed = isAllowed(this.store.getAgentAccess()[hostId]!.allow, cmd)
         entry.decision = listed ? 'allowed' : await this.askUser(host, cmd, signal)
-        // The host may have been switched off, edited or deleted while the question was open.
-        if (entry.decision === 'approved' && this.enabledHost(hostId) !== host) entry.decision = 'blocked'
+        // While the question was open, the host may have been switched off or deleted, or it or a
+        // jump host may now lead elsewhere. The user approved the command for the old target only.
+        host = this.enabledHost(hostId)
+        if (entry.decision === 'approved' && (!host || this.store.agentTarget(hostId) !== target))
+          entry.decision = 'blocked'
       }
       if (entry.decision !== 'allowed' && entry.decision !== 'approved') {
         entry.error = REFUSED[entry.decision]

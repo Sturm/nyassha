@@ -1,5 +1,5 @@
-// A failed save of agent access must change neither the memory nor the file.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+// Agent access belongs to one target, and a failed save changes neither the memory nor the file.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -7,13 +7,17 @@ import type { HostInput } from '../src/shared/types'
 import { dataFile } from '../src/main/legacy'
 import { Store } from '../src/main/store'
 
-const encryptString = vi.hoisted(() => vi.fn((s: string) => Buffer.from(s).map((b) => b ^ 0x5a)))
+const { encryptString, decryptString, isEncryptionAvailable } = vi.hoisted(() => ({
+  encryptString: vi.fn((s: string) => Buffer.from(s).map((b) => b ^ 0x5a)),
+  decryptString: vi.fn((b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a)).toString()),
+  isEncryptionAvailable: vi.fn(() => true)
+}))
 
 vi.mock('electron', () => ({
   safeStorage: {
-    isEncryptionAvailable: () => true,
+    isEncryptionAvailable,
     encryptString,
-    decryptString: (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a)).toString()
+    decryptString
   }
 }))
 
@@ -47,7 +51,11 @@ beforeEach(() => {
   store.setAgentAccess(id, ON)
 })
 
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+  decryptString.mockReset()
+  isEncryptionAvailable.mockReset()
+})
 
 const state = (s: Store): unknown =>
   structuredClone({
@@ -103,5 +111,82 @@ describe.each(Object.keys(failures))('when %s fails', (kind) => {
       expect(s.getCommands()).toEqual({})
       expect(s.getAgentAccess()).toEqual({})
     }
+  })
+})
+
+describe('access is off once the host leads elsewhere', () => {
+  const OLD_RULES = { enabled: false, allow: ON.allow }
+  const noKeychain = (): never => {
+    throw new Error('no keychain')
+  }
+
+  // The app can't read the access, so the editor shows it as off and has nothing to revoke.
+  test.each([
+    ['one failed read', () => decryptString.mockImplementationOnce(noKeychain)],
+    [
+      'no secret store for the whole session',
+      () => {
+        isEncryptionAvailable.mockReturnValue(false)
+        decryptString.mockImplementation(noKeychain)
+      }
+    ]
+  ])('address changed after %s', (_name, breakStore) => {
+    breakStore()
+    const broken = new Store(dir)
+    expect(broken.getAgentAccess()).toEqual({})
+    broken.saveHost({ ...input, id, hostname: 'new', password: undefined })
+
+    decryptString.mockReset()
+    isEncryptionAvailable.mockReset()
+    const restored = new Store(dir)
+    expect(restored.getHost(id)!.hostname).toBe('new')
+    expect(restored.getAgentAccess()).toEqual({ [id]: OLD_RULES })
+    // Only setting it again opens the new target.
+    restored.setAgentAccess(id, ON)
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: ON })
+  })
+
+  test.each<Partial<HostInput>>([{ hostname: 'new' }, { port: 23 }, { username: 'root' }, { auth: 'agent' }])(
+    'for the host and its jump host: %o',
+    (patch) => {
+      store.setAgentAccess(viaId, ON)
+      store.saveHost({ ...input, id, ...patch })
+      for (const s of [store, new Store(dir)]) {
+        expect(s.getAgentAccess()).toEqual({ [id]: OLD_RULES, [viaId]: OLD_RULES })
+      }
+    }
+  )
+
+  test('anywhere in the jump chain', () => {
+    const lastId = store.saveHost({ ...input, hostname: 'last', jumpHostId: viaId }).id
+    const access = (): boolean => store.getAgentAccess()[lastId]!.enabled
+    const steps = [
+      () => store.saveHost({ ...input, id, hostname: 'new' }),
+      () => store.saveHost({ ...input, id: viaId, hostname: 'via' }),
+      () => store.saveHost({ ...input, id: viaId, hostname: 'via', jumpHostId: id }),
+      // A loop.
+      () => store.saveHost({ ...input, id, jumpHostId: viaId }),
+      () => store.deleteHost(viaId)
+    ]
+    for (const step of steps) {
+      store.setAgentAccess(lastId, ON)
+      expect(access()).toBe(true)
+      step()
+      expect(access()).toBe(false)
+    }
+  })
+
+  test('but other edits keep it on', () => {
+    store.saveHost({ ...input, id, label: 'name', group: 'g', color: 'red', password: 'other' })
+    store.touchHost(id)
+    expect(store.getAgentAccess()).toEqual({ [id]: ON })
+  })
+
+  test('access saved without a target is off', () => {
+    const file = dataFile(dir)
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    const agentAccess = 'enc:' + Buffer.from(encryptString(JSON.stringify({ [id]: ON }))).toString('base64')
+    writeFileSync(file, JSON.stringify({ ...data, agentAccess }))
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: OLD_RULES })
   })
 })
