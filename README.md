@@ -1,41 +1,37 @@
 # Nyassha
 
-Premium SSH client.
+Premium SSH client for macOS, Windows and Linux, with a local MCP server for AI agents.
 
-![Nyassha, a premium SSH client](docs/screenshot.jpg)
+![Nyassha host list](docs/screenshot.jpg)
+
+## Features
+
+- **Terminal:** tabs, split panes, automatic reconnect, and command history for each host.
+- **SFTP:** local and remote files side by side, with drag and drop.
+- **Connections:** password, private key or SSH agent login, 2FA prompts, jump hosts and host key verification.
+- **Organization:** host groups, icons, reusable command snippets and connection history.
+- **Themes:** built-in themes and custom JSON themes.
+- **Secrets:** passwords and keys are encrypted through Keychain (macOS), DPAPI (Windows), or libsecret or KWallet (Linux). Without a system secret store, they are kept only until the app quits.
+- **Agent access:** AI agents run commands through [MCP](#mcp-server), under your rules.
 
 ## Installation
 
-Requires [Node.js](https://nodejs.org/) 22 or newer.
+Download a build from [GitHub Releases](https://github.com/Sturm/nyassha/releases/latest), or [build it yourself](#development).
 
-Build the installer for your system:
+| System  | Formats                                   | Updates                                         |
+| ------- | ----------------------------------------- | ----------------------------------------------- |
+| macOS   | Unsigned `.dmg` (Apple silicon and Intel) | Manual download                                 |
+| Windows | Installer, portable `.exe`                | Installer: automatic. Portable: manual download |
+| Linux   | AppImage, `.deb`                          | AppImage: automatic. `.deb`: manual download    |
 
-```bash
-npm run dist:mac    # macOS   → release/Nyassha-*.dmg
-npm run dist:win    # Windows → release/Nyassha-Setup-*.exe
-npm run dist:linux  # Linux   → release/Nyassha-*.AppImage, .deb
-```
+Nyassha checks for updates on start and every 6 hours, unless you turn that off in **Settings → Updates**. Automatic updates install when you restart or quit the app.
 
-Open the file from `release/` and install it like any other app.
+## MCP server
 
-To run it without installing:
+AI agents can list the hosts you open to them (`list_hosts`) and run commands there (`run_command`).
 
-```bash
-npm run dev
-```
-
-## Agent mode
-
-An AI agent can run commands on your hosts through a local MCP server, without seeing any password or key.
-
-- Every host is off until you switch it on for agents.
-- Each command asks you first; no answer within 2 minutes means no. Commands on the host's allowlist run without asking.
-  An entry matches the whole command, its input and whether it runs in a terminal. The only placeholder is `{hash}`: exactly 40 hex characters.
-- Saved passwords and keys log in by themselves. Hosts with an unknown or changed key, and logins that need something from a
-  person (a password that isn't saved, a 2FA code), are refused.
-- Agents can read the allowlist of hosts that are on, including the input of each entry, so don't put secrets there.
-- Commands that agents send are logged in `agent-log.jsonl` in the data folder, including refused ones. Not logged: listing
-  hosts, invalid requests, and commands turned away because 8 are already waiting or running.
+> [!NOTE]
+> The screens for host access, approvals and the agent log are not in the app yet, so agents can't be given access to a host.
 
 Nyassha must be running. To connect Claude Code on macOS:
 
@@ -46,26 +42,46 @@ claude mcp add --scope user nyassha -e ELECTRON_RUN_AS_NODE=1 -- \
   "$HOME/Library/Application Support/Nyassha/agent/mcp.sock"
 ```
 
-Any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.
 The AppImage and the portable `.exe` can't run the MCP server.
 
-## Updates
+### Security
 
-Installed apps check [GitHub Releases](https://github.com/Sturm/nyassha/releases) on start and every 6 hours (Settings → Updates).
-On Windows (installer) and Linux (AppImage) the update downloads in the background and installs on restart.
-On macOS, the portable `.exe` and the `.deb`, the app shows that a new version is out and links to its download page:
-macOS only installs updates by itself for code-signed apps.
+- **Off by default:** agents can use only the hosts you enable.
+- **Approval:** every command needs your approval unless it is on the host's allowlist. No answer within 2 minutes means no.
+- **Allowlist:** an entry must match the whole command, its input and whether it runs in a terminal. The only placeholder, `{hash}`, matches exactly 40 hex characters.
+- **Shared access:** any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.
+- **Secrets:** agents never receive your saved passwords or keys, but they can read the allowlists of enabled hosts, including command input. Don't put secrets there.
+- **Logins:** unknown or changed host keys are refused, and so are logins that need a password or 2FA code from you.
+- **Log:** approved, allowlisted and refused commands are written to `agent-log.jsonl` in the data folder. Host listings, invalid requests and commands over the limit of 8 at once are not logged.
+
+## Development
+
+Requires [Node.js](https://nodejs.org/) 22 or newer.
+
+```bash
+npm ci
+npm run dev
+```
+
+Set `NYASSHA_USER_DATA` to a folder path to use a separate data folder.
+
+| Command                                                      | Purpose                        |
+| ------------------------------------------------------------ | ------------------------------ |
+| `npm test`                                                   | Run the tests                  |
+| `npm run lint`                                               | Run ESLint                     |
+| `npm run typecheck`                                          | Check types                    |
+| `npm run format:check`                                       | Check formatting               |
+| `npm run dist:mac`, `npm run dist:win`, `npm run dist:linux` | Build installers in `release/` |
 
 ## Releasing
 
-The version lives in `package.json` and is tagged in git as `vX.Y.Z`:
-
 ```bash
-npm version patch   # or minor / major: bumps package.json, commits and tags
-```
-
-```bash
+npm version patch   # or minor / major
 git push --follow-tags
 ```
 
-Pushing the tag runs the Release workflow: it builds macOS, Windows and Linux, uploads them to a GitHub release and publishes it.
+`npm version` updates `package.json`, commits and creates a `vX.Y.Z` tag. Pushing the tag builds the app for all three systems and publishes a GitHub release.
+
+## License
+
+MIT
