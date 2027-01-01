@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { AgentAccess, AuthMethod, Host, HostInput } from '../../../shared/types'
 import { api } from '../api'
 import { errorMessage } from '../files'
@@ -21,13 +21,43 @@ const saving = ref(false)
 const isNew = computed(() => !form.id)
 const access = ref<AgentAccess>()
 const accessError = ref('')
-let original: AgentAccess = { enabled: false, allow: [] }
+let original: AgentAccess | undefined
+let targetEdited = false
+const accessReset = ref(false)
+
+function resetAccess(): void {
+  if (!access.value?.enabled) return
+  access.value.enabled = false
+  accessReset.value = true
+}
+
+// Consent applies only to the target visible when the switch was turned on.
+// Watch each edit, including another change after an explicit opt-in.
+watch(
+  [
+    () => form.hostname,
+    () => form.port,
+    () => form.username,
+    () => form.auth,
+    () => form.jumpHostId,
+    () => secretValue('password'),
+    () => secretValue('privateKey'),
+    () => secretValue('passphrase')
+  ],
+  () => {
+    if (isNew.value) return
+    targetEdited = true
+    resetAccess()
+  },
+  { flush: 'sync' }
+)
 
 async function loadAccess(): Promise<void> {
   accessError.value = ''
   try {
-    if (form.id) original = (await api.getAgentAccess())[form.id] ?? original
-    access.value = structuredClone(original)
+    if (form.id) original = (await api.getAgentAccess())[form.id]
+    access.value = original ? structuredClone(original) : { enabled: false, allow: [] }
+    if (targetEdited) resetAccess()
   } catch (e) {
     accessError.value = errorMessage(e)
   }
@@ -116,42 +146,29 @@ async function loadKey(): Promise<void> {
   }
 }
 
-function changesTarget(input: HostInput): boolean {
-  const host = state.hosts.find((h) => h.id === input.id)
-  return (
-    !host ||
-    host.hostname !== input.hostname ||
-    host.port !== input.port ||
-    host.username !== input.username ||
-    host.auth !== input.auth ||
-    host.jumpHostId !== input.jumpHostId ||
-    input.password !== undefined ||
-    input.privateKey !== undefined ||
-    input.passphrase !== undefined
-  )
-}
-
-// A disk error can reject setAgentAccess after the store has changed in memory.
-async function ensureAccessOff(id: string, disabled: AgentAccess): Promise<string> {
-  try {
-    const permissions = await api.getAgentAccess().catch(() => undefined)
-    if (!permissions || permissions[id]?.enabled) await api.setAgentAccess(id, disabled)
-    return 'Agent access is off.'
-  } catch (e) {
-    return 'Could not confirm agent access is off. Check permissions before retrying. ' + errorMessage(e)
-  }
+function accessSaveError(e: unknown): string {
+  const message = errorMessage(e)
+  return message.includes('Unlock the system keychain')
+    ? 'Unlock the system keychain and reopen the editor to review your saved commands.'
+    : message
 }
 
 async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Host> {
   // On retry the host may already be saved and access may already be off.
   const current = input.id ? (await api.getAgentAccess())[input.id] : undefined
-  const moving = changesTarget(input)
-  const revoke = current?.enabled && (moving || !draft.enabled)
-  const offBeforeSave = revoke || !current?.enabled
-  const enable = draft.enabled && (moving || !current?.enabled || JSON.stringify(draft) !== JSON.stringify(original))
-  const disabled = { enabled: false, allow: current?.allow ?? [] }
+  // The store binds access to the SSH route, but a secret change alone keeps the same route.
+  const changingSecret =
+    input.password !== undefined || input.privateKey !== undefined || input.passphrase !== undefined
+  const revoke = targetEdited
+    ? (current?.enabled ?? (original?.enabled || changingSecret))
+    : original?.enabled && !draft.enabled
+  const enable = draft.enabled && (targetEdited || JSON.stringify(draft) !== JSON.stringify(original))
 
-  if (enable && current?.enabled && !moving) {
+  if (enable && !original && current?.allow.length) {
+    // The keychain may have been locked when the editor opened.
+    throw new Error('Saved commands are available again. Reopen this host to review them before enabling access.')
+  }
+  if (enable && original && current?.enabled && !targetEdited) {
     // Preserve "Always allow" additions for this target only.
     draft.allow.push(...current.allow.slice(original.allow.length))
     if (draft.allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
@@ -159,9 +176,9 @@ async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Hos
 
   if (revoke && input.id) {
     try {
-      await api.setAgentAccess(input.id, disabled)
+      await api.setAgentAccess(input.id, { enabled: false, allow: current?.allow ?? original?.allow ?? [] })
     } catch (e) {
-      throw new Error('Host unchanged. Could not disable agent access. ' + errorMessage(e), { cause: e })
+      throw new Error('Host unchanged. Could not disable agent access. ' + accessSaveError(e), { cause: e })
     }
   }
 
@@ -169,7 +186,7 @@ async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Hos
   try {
     host = await saveHost(input)
   } catch (e) {
-    const status = offBeforeSave ? 'Agent access is off. ' : ''
+    const status = revoke || current?.enabled === false ? 'Agent access is off. ' : ''
     throw new Error('Could not save host. ' + status + errorMessage(e), { cause: e })
   }
 
@@ -178,8 +195,8 @@ async function saveWithAccess(input: HostInput, draft: AgentAccess): Promise<Hos
     try {
       await api.setAgentAccess(host.id, draft)
     } catch (e) {
-      const status = offBeforeSave ? (await ensureAccessOff(host.id, disabled)) + ' ' : ''
-      throw new Error('Host saved. Could not save agent access. ' + status + errorMessage(e), { cause: e })
+      const status = revoke || current?.enabled === false ? 'Agent access is off.' : 'Agent access was not updated.'
+      throw new Error('Host saved. ' + status + ' ' + accessSaveError(e), { cause: e })
     }
   }
   return host
@@ -224,6 +241,7 @@ async function submit(connect: boolean): Promise<void> {
     state.editingHost = null
     if (connect) openHost(host)
   } catch (e) {
+    if (targetEdited) resetAccess()
     error.value = errorMessage(e)
   } finally {
     saving.value = false
@@ -516,6 +534,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </p>
         <p v-else class="hint">Loading agent access…</p>
       </form>
+      <p v-if="accessReset && !access?.enabled" class="hint warn access-notice" role="status">
+        <Icon name="shield" :size="13" />Connection details changed. Agent access will be off when you save. Check the
+        target before turning it back on.
+      </p>
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
 
       <footer class="drawer-footer">
@@ -529,3 +551,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </aside>
   </div>
 </template>
+
+<style scoped>
+.access-notice {
+  margin: 0;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border);
+}
+</style>
