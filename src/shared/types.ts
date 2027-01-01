@@ -259,6 +259,71 @@ export interface UpdateStatus {
   canInstall: boolean
 }
 
+// --- agent mode: an AI agent runs commands on hosts through the local MCP bridge ---
+
+// What runs on the host. Approval and the allowlist cover all three fields.
+export interface AgentCommand {
+  command: string
+  // Run in a terminal (TTY); stderr is then part of stdout.
+  pty: boolean
+  // Text sent to the command's input; '' = none
+  stdin: string
+}
+
+// Access of agents to one host. Hosts without an entry are off.
+export interface AgentAccess {
+  enabled: boolean
+  // Commands that run without asking. An entry matches the whole command, `pty`
+  // and `stdin` exactly; `{hash}` in `command` stands for exactly 40 hex characters.
+  allow: AgentCommand[]
+}
+
+// A command waiting for the user. Not answered before `expiresAt` = denied.
+export interface AgentApproval extends AgentCommand {
+  id: string
+  hostId: string
+  // Host label, and where it really connects: user@hostname:port
+  host: string
+  target: string
+  requestedAt: number
+  expiresAt: number
+}
+
+// allowed = on the allowlist, approved/denied = the user's answer, timeout = no answer,
+// canceled = the agent gave up before an answer, blocked = refused without asking
+export type AgentDecision = 'allowed' | 'approved' | 'denied' | 'timeout' | 'canceled' | 'blocked'
+
+export interface AgentLogEntry {
+  id: string
+  at: number
+  // As sent by the agent, so it may not be a saved host when `blocked`.
+  hostId: string
+  host: string
+  command: string
+  pty: boolean
+  // Whether input was sent; its text is not logged.
+  stdin: boolean
+  decision: AgentDecision
+  // null = still running, never started, or ended without a code (see `error`)
+  exitCode: number | null
+  error?: string | undefined
+}
+
+// How an MCP client starts the bridge (the usual `mcpServers` entry).
+export interface AgentMcpConfig {
+  command: string
+  args: string[]
+  env: Record<string, string>
+}
+
+export interface AgentStatus {
+  // false = agents can't connect; `error` says why
+  listening: boolean
+  error?: string | undefined
+  // null = this build can't run the bridge (AppImage, portable .exe)
+  mcp: AgentMcpConfig | null
+}
+
 export interface AppData {
   hosts: Host[]
   snippets: Snippet[]
@@ -342,6 +407,21 @@ export interface NyasshaApi {
   onPromptHide(cb: (id: string) => void): () => void
   // null = cancel; for a host key question any array means "trust".
   answerPrompt(id: string, answers: string[] | null): void
+
+  getAgentStatus(): Promise<AgentStatus>
+  // Per host id; hosts that were never set up are missing (= off).
+  getAgentAccess(): Promise<Record<string, AgentAccess>>
+  setAgentAccess(hostId: string, access: AgentAccess): Promise<AgentAccess>
+  // Waiting approvals, for a window opened after they were requested.
+  getAgentApprovals(): Promise<AgentApproval[]>
+  onAgentApproval(cb: (approval: AgentApproval) => void): () => void
+  // Answered, expired or canceled: close its dialog.
+  onAgentApprovalClosed(cb: (id: string) => void): () => void
+  answerAgentApproval(id: string, allow: boolean): void
+  // Newest first.
+  getAgentLog(): Promise<AgentLogEntry[]>
+  // A new entry, or an update of one with the same id.
+  onAgentLog(cb: (entry: AgentLogEntry) => void): () => void
 
   getUpdateStatus(): Promise<UpdateStatus>
   checkForUpdates(): Promise<UpdateStatus>

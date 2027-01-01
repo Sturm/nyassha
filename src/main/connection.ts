@@ -70,7 +70,7 @@ export type Failure =
 
 export interface DialContext {
   store: Store
-  prompter: Prompter
+  prompter: Pick<Prompter, 'ask'>
   tabId: string
   // Progress line for the terminal (not used by SFTP).
   info?: (text: string, kind: 'info' | 'warn') => void

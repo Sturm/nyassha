@@ -20,7 +20,8 @@
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "postinstall": "node tools/dev-app-name.mjs"
+    "postinstall": "node tools/dev-app-name.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -49,11 +50,18 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.73.0",
     "vite": "^8.3.8",
+    "vitest": "^5.1.2",
     "vue": "^3.5.46",
     "vue-eslint-parser": "^10.4.2",
     "vue-tsc": "^3.3.14"
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    },
+    "tar": "^8.2.4"
   }
 }

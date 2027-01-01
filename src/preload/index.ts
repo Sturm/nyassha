@@ -70,6 +70,16 @@ const api: NyasshaApi = {
   onPromptHide: (cb) => subscribe('prompt:hide', cb),
   answerPrompt: (id, answers) => ipcRenderer.send('prompt:answer', id, answers),
 
+  getAgentStatus: () => ipcRenderer.invoke('agent:status'),
+  getAgentAccess: () => ipcRenderer.invoke('agent:getAccess'),
+  setAgentAccess: (hostId, access) => ipcRenderer.invoke('agent:setAccess', hostId, access),
+  getAgentApprovals: () => ipcRenderer.invoke('agent:approvals'),
+  onAgentApproval: (cb) => subscribe('agent:approval', cb),
+  onAgentApprovalClosed: (cb) => subscribe('agent:approvalClosed', cb),
+  answerAgentApproval: (id, allow) => ipcRenderer.send('agent:answer', id, allow),
+  getAgentLog: () => ipcRenderer.invoke('agent:log'),
+  onAgentLog: (cb) => subscribe('agent:logEntry', cb),
+
   getUpdateStatus: () => ipcRenderer.invoke('updates:get'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.send('updates:install'),
