@@ -273,6 +273,8 @@ export interface AgentCommand {
 // Access of agents to one host. Hosts without an entry are off.
 export interface AgentAccess {
   enabled: boolean
+  // Auto mode: every command runs without asking. Never on while `enabled` is off.
+  auto: boolean
   // Commands that run without asking. An entry matches the whole command, `pty`
   // and `stdin` exactly; `{hash}` in `command` stands for exactly 40 hex characters.
   allow: AgentCommand[]
@@ -289,9 +291,10 @@ export interface AgentApproval extends AgentCommand {
   expiresAt: number
 }
 
-// allowed = on the allowlist, approved/denied = the user's answer, timeout = no answer,
+// allowed = on the allowlist, auto = not on it, but the host is in auto mode,
+// approved/denied = the user's answer, timeout = no answer,
 // canceled = the agent gave up before an answer, blocked = refused without asking
-export type AgentDecision = 'allowed' | 'approved' | 'denied' | 'timeout' | 'canceled' | 'blocked'
+export type AgentDecision = 'allowed' | 'auto' | 'approved' | 'denied' | 'timeout' | 'canceled' | 'blocked'
 
 export interface AgentLogEntry {
   id: string
@@ -347,6 +350,7 @@ export interface NyasshaApi {
   // `access` replaces the whole entry and is tied to the host as saved here. It rejects
   // when the saved access can't be read. Without `access` the entry is left alone, but
   // switched off for good (rules kept) when the host now leads elsewhere.
+  // Starting auto mode, here or in setAgentAccess, asks the user first and rejects on "no".
   saveHost(input: HostInput, access?: AgentAccess): Promise<Host>
   deleteHost(id: string): Promise<void>
   readKeyFile(): Promise<string | null>

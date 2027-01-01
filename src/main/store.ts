@@ -391,10 +391,10 @@ export class Store {
    */
   effectiveAgentAccess(): Record<string, AgentAccess> {
     return Object.fromEntries(
-      Object.entries(this.storedAgentAccess() ?? {}).map(([id, { enabled, allow, target }]) => [
-        id,
-        { enabled: enabled && target === this.agentTarget(id), allow }
-      ])
+      Object.entries(this.storedAgentAccess() ?? {}).map(([id, { enabled, auto, allow, target }]) => {
+        const on = enabled && target === this.agentTarget(id)
+        return [id, { enabled: on, auto: on && auto, allow }]
+      })
     )
   }
 
@@ -419,11 +419,21 @@ export class Store {
   setAgentAccess(hostId: string, access: AgentAccess): AgentAccess {
     if (!this.getHost(hostId)) throw new Error('This host has been deleted.')
     this.saveWithAccess({}, { ...this.accessAfter(this.data.hosts), ...this.boundAccess(hostId, access) })
-    return access
+    return this.effectiveAgentAccess()[hostId]!
+  }
+
+  /** Whether auto mode would be new for `host` as given: off now, or on for another target or other secrets. */
+  startsAuto(host: Partial<HostInput>): boolean {
+    const { id, password, privateKey, passphrase, ...fields } = host
+    if (!id || !this.effectiveAgentAccess()[id]?.auto) return true
+    if ([password, privateKey, passphrase].some((s) => s !== undefined)) return true
+    const hosts = this.data.hosts.map((h) => (h.id === id ? { ...h, ...fields } : h))
+    return this.agentTarget(id) !== this.agentTarget(id, hosts)
   }
 
   private boundAccess(hostId: string, access: AgentAccess, hosts = this.data.hosts): Record<string, StoredAgentAccess> {
-    return { [hostId]: { ...access, target: this.agentTarget(hostId, hosts) } }
+    const auto = access.enabled && access.auto
+    return { [hostId]: { ...access, auto, target: this.agentTarget(hostId, hosts) } }
   }
 
   /** All access once `hosts` are saved: off for good, with its rules kept, where the target is or becomes another. */
@@ -433,7 +443,7 @@ export class Store {
     return Object.fromEntries(
       Object.entries(stored).map(([id, entry]) => {
         const same = entry.target === this.agentTarget(id) && entry.target === this.agentTarget(id, hosts)
-        return [id, { ...entry, enabled: entry.enabled && same }]
+        return [id, { ...entry, enabled: entry.enabled && same, auto: entry.auto && same }]
       })
     )
   }

@@ -17,6 +17,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { AgentStatus, AppData } from '../shared/types'
+import { confirmAuto } from './agent/consent'
 import { AgentLog } from './agent/log'
 import { mcpConfig } from './agent/mcpConfig'
 import { AgentServer, agentSocketPath } from './agent/server'
@@ -172,6 +173,10 @@ function on<T extends z.ZodTuple>(channel: string, args: T, fn: (...args: z.outp
 
 const noArgs = z.tuple([])
 
+async function askNative(question: Electron.MessageBoxOptions): Promise<boolean> {
+  return (await dialog.showMessageBox(win!, question)).response === 1
+}
+
 function registerIpc(): void {
   handle('data:get', noArgs, (): AppData => ({
     hosts: store.getHosts(),
@@ -185,9 +190,10 @@ function registerIpc(): void {
     secretsEncrypted: store.secretsEncrypted
   }))
 
-  handle('hosts:save', z.tuple([schema.hostInput, schema.agentAccess.optional()]), (input, access) =>
-    store.saveHost(input, access)
-  )
+  handle('hosts:save', z.tuple([schema.hostInput, schema.agentAccess.optional()]), async (input, access) => {
+    await confirmAuto(store, input, access, askNative)
+    return store.saveHost(input, access)
+  })
   handle('hosts:delete', z.tuple([schema.id]), (id) => store.deleteHost(id))
   const group = z.string().max(200)
   handle('hosts:setGroup', z.tuple([z.array(schema.id).max(10_000), group]), (ids, name) => store.setGroup(ids, name))
@@ -279,9 +285,11 @@ function registerIpc(): void {
     mcp: mcpConfig(agentServer.path)
   }))
   handle('agent:getAccess', noArgs, () => store.getAgentAccess())
-  handle('agent:setAccess', z.tuple([schema.id, schema.agentAccess]), (hostId, access) =>
-    store.setAgentAccess(hostId, access)
-  )
+  handle('agent:setAccess', z.tuple([schema.id, schema.agentAccess]), async (hostId, access) => {
+    const host = store.getHost(hostId)
+    if (host) await confirmAuto(store, host, access, askNative)
+    return store.setAgentAccess(hostId, access)
+  })
   handle('agent:approvals', noArgs, () => agent.approvals())
   on('agent:answer', z.tuple([schema.id, z.boolean()]), (id, allow) => agent.answer(id, allow))
   handle('agent:log', noArgs, () => agentLog.list())

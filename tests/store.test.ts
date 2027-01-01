@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { HostInput } from '../src/shared/types'
+import { confirmAuto } from '../src/main/agent/consent'
 import { dataFile } from '../src/main/legacy'
 import { Store } from '../src/main/store'
 
@@ -34,8 +35,8 @@ const input: HostInput = {
   jumpHostId: '',
   password: 'secret'
 }
-const ON = { enabled: true, allow: [{ command: 'id', pty: false, stdin: '' }] }
-const OFF = { enabled: false, allow: [] }
+const ON = { enabled: true, auto: false, allow: [{ command: 'id', pty: false, stdin: '' }] }
+const OFF = { enabled: false, auto: false, allow: [] }
 
 let dir: string
 let store: Store
@@ -251,7 +252,7 @@ describe('a host saved together with its access', () => {
   const file = (): string => readFileSync(dataFile(dir), 'utf8')
 
   test('is one write, for a new host and a new target', () => {
-    const access = { enabled: true, allow: [RULE] }
+    const access = { enabled: true, auto: false, allow: [RULE] }
     encryptString.mockClear()
     const added = store.saveHost({ ...input, password: undefined, hostname: 'added' }, access).id
     // Once for everything: the access of all hosts is sealed together.
@@ -275,7 +276,7 @@ describe('a host saved together with its access', () => {
     store.setAgentAccess(viaId, ON)
     store.saveHost({ ...input, id, hostname: 'new' })
     store.saveHost({ ...input, id })
-    const off = { enabled: false, allow: ON.allow }
+    const off = { enabled: false, auto: false, allow: ON.allow }
     // The same for a host that jumps through it.
     for (const s of [store, new Store(dir)]) expect(s.getAgentAccess()).toEqual({ [id]: off, [viaId]: off })
   })
@@ -285,7 +286,8 @@ describe('a host saved together with its access', () => {
     const s = new Store(dir)
     s.saveHost({ ...input, id, hostname: 'new' })
     s.saveHost({ ...input, id })
-    for (const x of [s, new Store(dir)]) expect(x.getAgentAccess()[id]).toEqual({ enabled: false, allow: ON.allow })
+    for (const x of [s, new Store(dir)])
+      expect(x.getAgentAccess()[id]).toEqual({ enabled: false, auto: false, allow: ON.allow })
   })
 
   test('nothing changes while the saved access can’t be read', () => {
@@ -316,7 +318,7 @@ describe('a host saved together with its access', () => {
 })
 
 describe('access is off once the host leads elsewhere', () => {
-  const OLD_RULES = { enabled: false, allow: ON.allow }
+  const OLD_RULES = { enabled: false, auto: false, allow: ON.allow }
 
   // The app can't read the access, so the editor shows it as off and has nothing to revoke.
   test.each([
@@ -380,11 +382,91 @@ describe('access is off once the host leads elsewhere', () => {
     expect(store.getAgentAccess()).toEqual({ [id]: ON })
   })
 
+  test('and so is auto mode, which opening the host again does not bring back', () => {
+    const AUTO = { ...ON, auto: true }
+    const changes: [string, Partial<HostInput>][] = [
+      [id, { hostname: 'new' }],
+      [id, { port: 23 }],
+      [id, { username: 'root' }],
+      [id, { auth: 'agent' }],
+      [viaId, { jumpHostId: '' }]
+    ]
+    for (const [changed, patch] of changes) {
+      store.saveHost({ ...input, id })
+      store.saveHost({ ...input, id: viaId, hostname: 'via', jumpHostId: id })
+      store.setAgentAccess(viaId, AUTO)
+      expect(new Store(dir).getAgentAccess()[viaId]).toEqual(AUTO)
+      store.saveHost({ ...input, ...(changed === viaId && { hostname: 'via' }), id: changed, ...patch })
+      for (const s of [store, new Store(dir)]) expect(s.getAgentAccess()[viaId]).toEqual(OLD_RULES)
+    }
+  })
+
+  test('switching access off ends auto mode', () => {
+    store.setAgentAccess(id, { ...ON, auto: true })
+    expect(store.setAgentAccess(id, { ...OFF, auto: true })).toEqual(OFF)
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: OFF })
+  })
+
+  test('access saved before auto mode existed stays on, without auto mode', () => {
+    const file = dataFile(dir)
+    const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+    const old = { [id]: { enabled: true, allow: ON.allow, target: store.agentTarget(id) } }
+    const agentAccess = 'enc:' + Buffer.from(encryptString(JSON.stringify(old))).toString('base64')
+    writeFileSync(file, JSON.stringify({ ...data, agentAccess }))
+    expect(new Store(dir).getAgentAccess()).toEqual({ [id]: ON })
+  })
+
   test('access saved without a target is off', () => {
     const file = dataFile(dir)
     const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
     const agentAccess = 'enc:' + Buffer.from(encryptString(JSON.stringify({ [id]: ON }))).toString('base64')
     writeFileSync(file, JSON.stringify({ ...data, agentAccess }))
     expect(new Store(dir).getAgentAccess()).toEqual({ [id]: OLD_RULES })
+  })
+})
+
+describe('auto mode is confirmed', () => {
+  const AUTO = { ...ON, auto: true }
+  const same = { ...input, password: undefined }
+  const show = vi.fn(() => Promise.resolve(true))
+  beforeEach(() => void show.mockClear())
+
+  test('when it starts, with the target and the consequences, and "no" is an error', async () => {
+    await confirmAuto(store, { ...same, id, label: 'prod' }, AUTO, show)
+    await confirmAuto(store, same, AUTO, show) // a new host
+    expect(show).toHaveBeenCalledTimes(2)
+    expect(show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Turn on auto mode for prod?',
+        detail: expect.stringMatching(/^ubuntu@old:22\n.*any command.*root through sudo.*irreversibly/s) as string,
+        defaultId: 0,
+        cancelId: 0
+      })
+    )
+    await expect(confirmAuto(store, { ...same, id }, AUTO, () => Promise.resolve(false))).rejects.toThrow(
+      'not confirmed'
+    )
+  })
+
+  test('again for another target or login, but not for other edits', async () => {
+    store.setAgentAccess(id, AUTO)
+    await confirmAuto(store, { ...same, id, label: 'name' }, { ...AUTO, allow: [] }, show)
+    await confirmAuto(store, store.getHost(id)!, AUTO, show)
+    await confirmAuto(store, { ...same, id, hostname: 'new' }, ON, show)
+    await confirmAuto(store, { ...same, id, hostname: 'new' }, { ...AUTO, enabled: false }, show)
+    await confirmAuto(store, { ...same, id, hostname: 'new' }, undefined, show)
+    expect(show).not.toHaveBeenCalled()
+
+    const edits: Partial<HostInput>[] = [
+      { hostname: 'new' },
+      { port: 23 },
+      { username: 'root' },
+      { auth: 'agent' },
+      { jumpHostId: viaId },
+      { password: 'x' },
+      { privateKey: null }
+    ]
+    for (const edit of edits) await confirmAuto(store, { ...same, id, ...edit }, AUTO, show)
+    expect(show).toHaveBeenCalledTimes(edits.length)
   })
 })

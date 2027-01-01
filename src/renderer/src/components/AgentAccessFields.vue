@@ -11,12 +11,24 @@ const access = defineModel<AgentAccess>({ required: true })
   <section class="form-section agent-access">
     <h3>Agent mode</h3>
     <label class="toggle">
-      <input v-model="access.enabled" type="checkbox" />
+      <input v-model="access.enabled" type="checkbox" @change="access.auto = false" />
       <span class="toggle-ui" />
       <span>Allow agent access to this host</span>
     </label>
     <template v-if="access.enabled">
-      <p class="hint">Agents can see this host and request commands. Only the commands below run without approval.</p>
+      <p class="hint">
+        Agents can see this host and request commands.
+        {{ access.auto ? 'Every command runs without approval.' : 'Only the commands below run without approval.' }}
+      </p>
+      <label class="toggle">
+        <input v-model="access.auto" type="checkbox" />
+        <span class="toggle-ui" />
+        <span>Auto mode: run every command without asking</span>
+      </label>
+      <p v-if="access.auto" class="hint warn">
+        <Icon name="shield" :size="13" />Every agent and program running under your account on this computer can run any
+        command on this server, also as root through sudo, and delete data irreversibly.
+      </p>
       <p v-if="!state.secretsEncrypted" class="hint warn">Agent access lasts until Nyassha quits.</p>
       <div class="update-row">
         <strong>Allowed commands</strong>
