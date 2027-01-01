@@ -12,6 +12,7 @@ import { AgentLog } from '../src/main/agent/log'
 import { matchesCommand } from '../src/main/agent/rules'
 import { AgentServer, agentSocketPath } from '../src/main/agent/server'
 import { AgentService } from '../src/main/agent/service'
+import { LEGACY_DATA_FILE } from '../src/main/legacy'
 import { agentAccess } from '../src/main/schemas'
 import { Store } from '../src/main/store'
 import { HASH, PASSWORD, startFakeHost, type FakeHost } from './fakeHost'
@@ -439,10 +440,10 @@ test('access survives a restart, is unreadable in the file and ends with the hos
   }
 })
 
-test('data from harussh still loads, with agents off', () => {
+test('data from before the rename still loads, with agents off', () => {
   const old = mkdtempSync(join(tmpdir(), 'nya-old-'))
   const saved = { id: 'h1', label: 'old', group: '', hostname: 'example.test', port: 22, username: 'u', auth: 'agent' }
-  writeFileSync(join(old, 'harussh-data.json'), JSON.stringify({ version: 1, hosts: [saved], secrets: {} }))
+  writeFileSync(join(old, LEGACY_DATA_FILE), JSON.stringify({ version: 1, hosts: [saved], secrets: {} }))
   const legacy = new Store(old)
   expect(legacy.getHosts()).toMatchObject([saved])
   expect(legacy.getAgentAccess()).toEqual({})

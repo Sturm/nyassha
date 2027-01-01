@@ -1,4 +1,4 @@
-// The app was called harussh before it became Nyassha. Installs from that time
+// The app had another name before it became Nyassha. Installs from that time
 // keep their data folder and the OS secret store entry (Keychain / libsecret),
 // both named after the old app name: moving either would lose saved hosts,
 // passwords and keys.

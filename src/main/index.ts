@@ -297,9 +297,9 @@ function registerIpc(): void {
 
 const productName = app.getName()
 // Separate data dir (e.g. for testing): NYASSHA_USER_DATA=/tmp/x npm run dev
-const userDataOverride = process.env.NYASSHA_USER_DATA || process.env.HARUSSH_USER_DATA
+const userDataOverride = process.env.NYASSHA_USER_DATA
 if (userDataOverride) app.setPath('userData', userDataOverride)
-// Installs from before the rename (harussh) keep their data and saved secrets.
+// Installs from before the rename keep their data and saved secrets.
 else keepLegacyStorage(app)
 
 if (!app.requestSingleInstanceLock()) {

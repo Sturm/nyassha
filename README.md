@@ -46,7 +46,6 @@ claude mcp add --scope user nyassha -e ELECTRON_RUN_AS_NODE=1 -- \
   "$HOME/Library/Application Support/Nyassha/agent/mcp.sock"
 ```
 
-Installs that still use the harussh data folder have `harussh` instead of `Nyassha` in the last path.
 Any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.
 The AppImage and the portable `.exe` can't run the MCP server.
 
@@ -56,12 +55,6 @@ Installed apps check [GitHub Releases](https://github.com/Sturm/nyassha/releases
 On Windows (installer) and Linux (AppImage) the update downloads in the background and installs on restart.
 On macOS, the portable `.exe` and the `.deb`, the app shows that a new version is out and links to its download page:
 macOS only installs updates by itself for code-signed apps.
-
-## Coming from harussh
-
-Nyassha was called harussh before. An existing install keeps its hosts, keys, passwords, snippets and themes:
-when Nyassha finds no data of its own, it keeps using the harussh data folder and the same entry in the system keychain.
-On macOS the system may ask once whether Nyassha can use the "harussh Safe Storage" keychain item; choose Always Allow.
 
 ## Releasing
 
