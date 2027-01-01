@@ -45,12 +45,13 @@ The AppImage and the portable `.exe` can't run the MCP server.
 
 - **Off by default:** agents can use only the hosts you enable.
 - **Tied to the target:** access turns off when the address, port, username or login method of the host or any of its jump hosts changes, or when it gets another jump host. Check the host and enable it again.
-- **Approval:** every command needs your approval unless it is on the host's allowlist. No answer within 2 minutes means no.
+- **Approval:** every command needs your approval unless it is on the host's allowlist or the host is in auto mode. No answer within 2 minutes means no.
 - **Allowlist:** an entry must match the whole command, its input and whether it runs in a terminal. The only placeholder, `{hash}`, matches exactly 40 hex characters.
-- **Shared access:** any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.
+- **Auto mode:** a switch per host, off by default, that runs every command without asking. You can turn it on only in the Nyassha window, where you must confirm it. Any program running as your user can then run anything on that server, also as root through `sudo`, and delete data irreversibly. It turns off together with agent access.
+- **Shared access:** any program running as your user can use the socket, so the allowlist and auto mode apply to all of them, not to one agent.
 - **Secrets:** agents never receive your saved passwords or keys, but they can read the allowlists of enabled hosts, including command input. Don't put secrets there.
 - **Logins:** unknown or changed host keys are refused, and so are logins that need a password or 2FA code from you.
-- **Log:** approved, allowlisted and refused commands are written to `agent-log.jsonl` in the data folder. Host listings, invalid requests and commands over the limit of 8 at once are not logged.
+- **Log:** approved, allowlisted, auto mode and refused commands are written, each with its decision, to `agent-log.jsonl` in the data folder. Host listings, invalid requests and commands over the limit of 8 at once are not logged.
 
 ## Development
 

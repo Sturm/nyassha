@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
         <p class="hint">
           PTY {{ entry.pty ? 'on' : 'off' }} · {{ entry.stdin ? 'stdin sent' : 'no stdin' }}
           <span v-if="entry.exitCode !== null"> · Exit {{ entry.exitCode }}</span>
-          <span v-else-if="!entry.error && (entry.decision === 'approved' || entry.decision === 'allowed')">
+          <span v-else-if="!entry.error && ['approved', 'allowed', 'auto'].includes(entry.decision)">
             · No exit code yet</span
           >
         </p>

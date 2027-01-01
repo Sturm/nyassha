@@ -13,7 +13,7 @@ import { matchesCommand } from '../src/main/agent/rules'
 import { AgentServer, agentSocketPath } from '../src/main/agent/server'
 import { AgentService } from '../src/main/agent/service'
 import { LEGACY_DATA_FILE } from '../src/main/legacy'
-import { agentAccess } from '../src/main/schemas'
+import { agentAccess, agentRequest } from '../src/main/schemas'
 import { Store } from '../src/main/store'
 import { HASH, PASSWORD, startFakeHost, type FakeHost } from './fakeHost'
 
@@ -107,7 +107,7 @@ function addHost(port: number, label = 'prod', password: string | null = PASSWOR
 function openHost(allow: AgentCommand[] = []): string {
   const id = addHost(host.port)
   store.setKnownHost(`127.0.0.1:${host.port}`, host.fingerprint)
-  store.setAgentAccess(id, { enabled: true, allow })
+  store.setAgentAccess(id, { enabled: true, auto: false, allow })
   return id
 }
 
@@ -175,7 +175,9 @@ test('commands with hidden characters are refused', async () => {
   const id = openHost()
   for (const command of ['ls\u0000', 'ls \u202e/', 'ls\u200b', '\u001b[2Kls', 'ls\rid', '  ']) {
     expect(await mcp.fail({ host: id, command })).toContain('Invalid request')
-    expect(agentAccess.safeParse({ enabled: true, allow: [{ command, pty: false, stdin: '' }] }).success).toBe(false)
+    expect(
+      agentAccess.safeParse({ enabled: true, auto: false, allow: [{ command, pty: false, stdin: '' }] }).success
+    ).toBe(false)
   }
   expect(approvals).toEqual([])
 })
@@ -200,7 +202,15 @@ test('hosts are off by default and only open ones are listed, without secrets', 
   const { text } = (await mcp.call('list_hosts')).content[0]
   const { hosts } = JSON.parse(text) as { hosts: object[] }
   expect(hosts).toEqual([
-    { id: on, name: 'prod', username: 'ubuntu', hostname: '127.0.0.1', port: host.port, runsWithoutAsking: [DEPLOY] }
+    {
+      id: on,
+      name: 'prod',
+      username: 'ubuntu',
+      hostname: '127.0.0.1',
+      port: host.port,
+      auto: false,
+      runsWithoutAsking: [DEPLOY]
+    }
   ])
   expect(text).not.toContain(PASSWORD)
 
@@ -222,6 +232,59 @@ test('an allowlisted deploy answers its question in a terminal, without asking t
   expect(log()).toMatchObject([
     { host: 'prod', command: `deploy ${HASH}`, pty: true, stdin: true, decision: 'allowed', exitCode: 0 }
   ])
+})
+
+test('in auto mode every command runs without asking, and is logged as such', async () => {
+  const id = openHost()
+  store.setAgentAccess(id, { enabled: true, auto: true, allow: [DEPLOY] })
+  const { text } = (await mcp.call('list_hosts')).content[0]
+  expect(JSON.parse(text)).toMatchObject({ hosts: [{ id, auto: true, runsWithoutAsking: [DEPLOY] }] })
+
+  expect(await mcp.run({ host: id, command: 'anything' })).toMatchObject({ stdout: 'out\n', exitCode: 3 })
+  await mcp.run({ host: id, command: `deploy ${HASH}`, pty: true, stdin: 'y\n' })
+  expect(approvals).toEqual([])
+  expect(log().map((e) => [e.command, e.decision, e.exitCode])).toEqual([
+    [`deploy ${HASH}`, 'allowed', 0],
+    ['anything', 'auto', 3]
+  ])
+
+  // It covers this host only, and only until it's switched off.
+  const other = addHost(host.port, 'other')
+  store.setAgentAccess(other, { enabled: true, auto: false, allow: [] })
+  expect(await mcp.fail({ host: other, command: 'id' })).toContain('did not answer')
+  store.setAgentAccess(id, { enabled: true, auto: false, allow: [] })
+  expect(await mcp.fail({ host: id, command: 'id' })).toContain('did not answer')
+  store.setAgentAccess(id, { enabled: false, auto: true, allow: [] })
+  expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
+  expect(host.commands).toHaveLength(2)
+})
+
+test('auto mode does not skip the host key or login checks', async () => {
+  const auto = { enabled: true, auto: true, allow: [] }
+  const id = openHost()
+  store.setAgentAccess(id, auto)
+  store.setKnownHost(`127.0.0.1:${host.port}`, 'SHA256:other')
+  expect(await mcp.fail({ host: id, command: 'id' })).toContain('has changed')
+
+  const fresh = await startFakeHost('2fa')
+  const freshId = addHost(fresh.port, 'fresh', null)
+  store.setAgentAccess(freshId, auto)
+  expect(await mcp.fail({ host: freshId, command: 'id' })).toContain('not trusted yet')
+  store.setKnownHost(`127.0.0.1:${fresh.port}`, fresh.fingerprint)
+  expect(await mcp.fail({ host: freshId, command: 'id' })).toContain('2FA code from a person')
+  expect([...host.commands, ...fresh.commands]).toEqual([])
+  expect(log().map((e) => e.decision)).toEqual(['auto', 'auto', 'auto'])
+  fresh.close()
+})
+
+test('the socket can’t switch auto mode on', async () => {
+  const id = openHost()
+  const access = { enabled: true, auto: true, allow: [] }
+  for (const method of ['set_access', 'agent:setAccess', 'setAgentAccess']) {
+    expect(agentRequest.safeParse({ method, params: { host: id, ...access } }).success).toBe(false)
+  }
+  expect(await mcp.fail({ host: id, command: 'id', auto: true })).toContain('Invalid request')
+  expect(store.getAgentAccess()[id]!.auto).toBe(false)
 })
 
 test('a different pty or stdin is not covered by the allowlist', async () => {
@@ -270,7 +333,7 @@ test('no answer means no, and a late answer changes nothing', async () => {
 test('switching the host off while the question is open refuses the command', async () => {
   const id = openHost()
   onApproval = (a) => {
-    store.setAgentAccess(id, { enabled: false, allow: [] })
+    store.setAgentAccess(id, { enabled: false, auto: false, allow: [] })
     service.answer(a.id, true)
   }
   expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
@@ -301,15 +364,15 @@ describe('while the question is open', () => {
     ['its jump host', () => edit(jumpId, { username: 'root' })]
   ])('a new target for %s refuses the command, even if opened again', async (_name, change) => {
     edit(id, { jumpHostId: jumpId })
-    store.setAgentAccess(id, { enabled: true, allow: [] })
+    store.setAgentAccess(id, { enabled: true, auto: false, allow: [] })
     runAfter(change)
     expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
     expect(JSON.parse((await mcp.call('list_hosts')).content[0].text)).toEqual({ hosts: [] })
 
-    store.setAgentAccess(id, { enabled: true, allow: [] })
+    store.setAgentAccess(id, { enabled: true, auto: false, allow: [] })
     runAfter(() => {
       edit(jumpId, { hostname: 'localhost' })
-      store.setAgentAccess(id, { enabled: true, allow: [] })
+      store.setAgentAccess(id, { enabled: true, auto: false, allow: [] })
     })
     expect(await mcp.fail({ host: id, command: 'id' })).toContain('no access')
     expect(host.commands).toEqual([])
@@ -343,7 +406,7 @@ test('an unknown or changed host key is refused and never saved', async () => {
 
   const fresh = await startFakeHost()
   const freshId = addHost(fresh.port, 'fresh')
-  store.setAgentAccess(freshId, { enabled: true, allow: [{ command: 'id', pty: false, stdin: '' }] })
+  store.setAgentAccess(freshId, { enabled: true, auto: false, allow: [{ command: 'id', pty: false, stdin: '' }] })
   expect(await mcp.fail({ host: freshId, command: 'id' })).toContain('not trusted yet')
   expect(store.getKnownHost(`127.0.0.1:${fresh.port}`)).toBeUndefined()
   expect([...host.commands, ...fresh.commands]).toEqual([])
@@ -364,7 +427,7 @@ describe('jump hosts', () => {
     return jumpId
   }
   /** Access ends when the host or a jump host changes, so it's set again. */
-  const open = (): unknown => store.setAgentAccess(id, { enabled: true, allow: [ID] })
+  const open = (): unknown => store.setAgentAccess(id, { enabled: true, auto: false, allow: [ID] })
   function saved(hostId: string): HostInput {
     const { createdAt: _createdAt, lastConnectedAt: _last, ...fields } = store.getHost(hostId)!
     return { ...fields, icon: '', jumpHostId: fields.jumpHostId ?? '' }
@@ -447,7 +510,7 @@ test('a login that needs a person fails with a clear error', async () => {
   const twoFactor = await startFakeHost('2fa')
   const id = addHost(twoFactor.port, '2fa', null)
   store.setKnownHost(`127.0.0.1:${twoFactor.port}`, twoFactor.fingerprint)
-  store.setAgentAccess(id, { enabled: true, allow: [{ command: 'id', pty: false, stdin: '' }] })
+  store.setAgentAccess(id, { enabled: true, auto: false, allow: [{ command: 'id', pty: false, stdin: '' }] })
   expect(await mcp.fail({ host: id, command: 'id' })).toContain('2FA code from a person')
   expect(log()[0]).toMatchObject({
     decision: 'allowed',
@@ -491,14 +554,18 @@ test('access survives a restart, is unreadable in the file and ends with the hos
   const id = openHost([DEPLOY])
   const file = join(dir, 'nyassha-data.json')
   expect(readFileSync(file, 'utf8')).not.toContain('deploy')
-  expect(new Store(dir).getAgentAccess()).toEqual({ [id]: { enabled: true, allow: [DEPLOY] } })
+  expect(new Store(dir).getAgentAccess()).toEqual({ [id]: { enabled: true, auto: false, allow: [DEPLOY] } })
 
   store.deleteHost(id)
   expect(new Store(dir).getAgentAccess()).toEqual({})
 
   // Written by hand instead of by the app: ignored.
   const data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
-  for (const forged of [{ [id]: { enabled: true, allow: [] } }, 'enc:bm90IGpzb24=', '{"x":{"enabled":true}}']) {
+  for (const forged of [
+    { [id]: { enabled: true, auto: false, allow: [] } },
+    'enc:bm90IGpzb24=',
+    '{"x":{"enabled":true}}'
+  ]) {
     writeFileSync(file, JSON.stringify({ ...data, agentAccess: forged }))
     expect(new Store(dir).effectiveAgentAccess()).toEqual({})
   }

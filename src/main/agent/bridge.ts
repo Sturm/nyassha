@@ -19,7 +19,8 @@ const TOOLS = [
   {
     name: 'list_hosts',
     description:
-      'List the SSH hosts that the user opened to agents in Nyassha, with the commands that run there without asking.',
+      'List the SSH hosts that the user opened to agents in Nyassha. On a host with auto: true every command runs ' +
+      'without asking the user; on the others only the commands in runsWithoutAsking do.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true }
   },
@@ -27,8 +28,10 @@ const TOOLS = [
     name: 'run_command',
     description:
       'Run one command on a host over SSH and return stdout, stderr and the exit code. ' +
-      'Unless command, pty and stdin all match an entry in runsWithoutAsking, the user is asked first, ' +
-      'and no answer within 2 minutes means no. Only the last 64 KB of each output stream is returned.',
+      'On a host with auto: true it runs at once and nobody checks it first, so be careful with anything that ' +
+      'changes or deletes data. On other hosts, unless command, pty and stdin all match an entry in ' +
+      'runsWithoutAsking, the user is asked first, and no answer within 2 minutes means no. ' +
+      'Only the last 64 KB of each output stream is returned.',
     inputSchema: {
       type: 'object',
       properties: {
