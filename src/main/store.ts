@@ -106,7 +106,7 @@ function normalizeCommands(raw: unknown): Record<string, CommandEntry[]> {
 
 export class Store {
   private file: string
-  private data: DataFile
+  private data: Readonly<DataFile>
   // Without an OS secret store (e.g. Linux without a keyring) secrets are never
   // written to disk; they live in memory until the app quits.
   readonly secretsEncrypted = safeStorage.isEncryptionAvailable()
@@ -125,17 +125,18 @@ export class Store {
     const seeded = new Set(this.data.seededSnippets)
     const missing = DEFAULT_SNIPPETS.filter((s) => !seeded.has(s.id))
     if (!missing.length) return
+    const snippets = [...this.data.snippets]
     for (const s of missing) {
-      if (!this.data.snippets.some((x) => x.id === s.id)) this.data.snippets.unshift({ ...s })
+      if (!snippets.some((x) => x.id === s.id)) snippets.unshift({ ...s })
       seeded.add(s.id)
     }
-    this.data.seededSnippets = [...seeded]
-    this.save()
+    this.save({ snippets, seededSnippets: [...seeded] })
   }
 
   private migrateLegacySecrets(): void {
     let changed = false
-    for (const [hostId, stored] of Object.entries(this.data.secrets)) {
+    const secrets = structuredClone(this.data.secrets)
+    for (const [hostId, stored] of Object.entries(secrets)) {
       for (const key of Object.keys(stored) as SecretField[]) {
         const raw = stored[key]
         if (!raw?.startsWith('b64:')) continue
@@ -148,7 +149,7 @@ export class Store {
         changed = true
       }
     }
-    if (changed) this.save()
+    if (changed) this.save({ secrets })
   }
 
   private load(): DataFile {
@@ -183,8 +184,9 @@ export class Store {
     }
   }
 
-  /** Given a changed copy, it only takes effect once it is on disk. */
-  private save(data = this.data): void {
+  /** The only way to change `data`: a change takes effect once it is on disk, or not at all. */
+  private save(change: Partial<DataFile>): void {
+    const data = { ...this.data, ...change }
     const tmp = this.file + '.tmp'
     writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
     renameSync(tmp, this.file)
@@ -237,10 +239,7 @@ export class Store {
       createdAt: existing?.createdAt ?? Date.now(),
       lastConnectedAt: existing?.lastConnectedAt
     }
-    if (existing) this.data.hosts = this.data.hosts.map((h) => (h.id === id ? host : h))
-    else this.data.hosts.push(host)
-    // Keep a group typed in the host editor even after its hosts move out.
-    if (host.group.trim()) this.data.groups = [...new Set([...(this.data.groups ?? []), host.group.trim()])]
+    const hosts = existing ? this.data.hosts.map((h) => (h.id === id ? host : h)) : [...this.data.hosts, host]
 
     const secrets = { ...this.data.secrets[id] }
     const session = { ...this.sessionSecrets[id] }
@@ -255,10 +254,10 @@ export class Store {
     apply('password', password)
     apply('privateKey', privateKey)
     apply('passphrase', passphrase)
-    this.data.secrets[id] = secrets
-    this.sessionSecrets[id] = session
 
-    this.save()
+    // Keep a group typed in the host editor even after its hosts move out.
+    this.save({ hosts, groups: this.withGroup(host.group), secrets: { ...this.data.secrets, [id]: secrets } })
+    this.sessionSecrets[id] = session
     return this.toPublic(host)
   }
 
@@ -272,16 +271,16 @@ export class Store {
     const icons = this.getIcons()
     if (icons.length >= MAX_ICONS) throw new Error(`You can add up to ${MAX_ICONS} icons.`)
     const icon = { id: randomUUID(), data }
-    this.data.icons = [...icons, icon]
-    this.save()
+    this.save({ icons: [...icons, icon] })
     return icon
   }
 
   removeIcon(id: string): void {
-    this.data.icons = this.getIcons().filter((i) => i.id !== id)
-    // Hosts that used it go back to the automatic icon.
-    for (const h of this.data.hosts) if (h.icon === `custom:${id}`) h.icon = ''
-    this.save()
+    this.save({
+      icons: this.getIcons().filter((i) => i.id !== id),
+      // Hosts that used it go back to the automatic icon.
+      hosts: this.data.hosts.map((h) => (h.icon === `custom:${id}` ? { ...h, icon: '' } : h))
+    })
   }
 
   deleteHost(id: string): void {
@@ -291,9 +290,9 @@ export class Store {
       .filter((h) => h.id !== id)
       // Hosts that jumped through it connect directly again.
       .map((h) => (h.jumpHostId === id ? { ...h, jumpHostId: '' } : h))
-    const data = { ...this.data, hosts, secrets, commands }
-    if (this.storedAgentAccess()[id]) this.saveAgentAccess(id, undefined, data)
-    else this.save(data)
+    const change = { hosts, secrets, commands }
+    if (this.storedAgentAccess()[id]) this.saveAgentAccess(id, undefined, change)
+    else this.save(change)
     delete this.sessionSecrets[id]
   }
 
@@ -305,17 +304,19 @@ export class Store {
     return [...new Set(names.filter(Boolean))]
   }
 
-  private regroup(ids: string[], group: string): GroupsUpdate {
-    const changed = this.data.hosts.filter((h) => ids.includes(h.id))
-    for (const h of changed) h.group = group
-    this.save()
-    return { hosts: changed.map((h) => this.toPublic(h)), groups: this.getGroups() }
+  /** Stored groups with `name` added, unless it's empty. */
+  private withGroup(name: string): string[] {
+    return [...new Set([...(this.data.groups ?? []), name.trim()])].filter(Boolean)
+  }
+
+  private regroup(ids: string[], group: string, groups: string[]): GroupsUpdate {
+    const hosts = this.data.hosts.map((h) => (ids.includes(h.id) ? { ...h, group } : h))
+    this.save({ hosts, groups })
+    return { hosts: this.getHosts().filter((h) => ids.includes(h.id)), groups: this.getGroups() }
   }
 
   setGroup(ids: string[], group: string): GroupsUpdate {
-    const name = group.trim()
-    if (name) this.data.groups = [...new Set([...(this.data.groups ?? []), name])]
-    return this.regroup(ids, name)
+    return this.regroup(ids, group.trim(), this.withGroup(group))
   }
 
   addGroup(name: string): GroupsUpdate {
@@ -326,13 +327,13 @@ export class Store {
   renameGroup(from: string, to: string): GroupsUpdate {
     const name = to.trim()
     if (!name) return { hosts: [], groups: this.getGroups() }
-    this.data.groups = [...new Set((this.data.groups ?? []).map((g) => (g === from ? name : g)).concat(name))]
-    return this.regroup(this.idsInGroup(from), name)
+    const groups = [...new Set((this.data.groups ?? []).map((g) => (g === from ? name : g)).concat(name))]
+    return this.regroup(this.idsInGroup(from), name, groups)
   }
 
   removeGroup(name: string): GroupsUpdate {
-    this.data.groups = (this.data.groups ?? []).filter((g) => g !== name)
-    return this.regroup(this.idsInGroup(name), '')
+    const groups = (this.data.groups ?? []).filter((g) => g !== name)
+    return this.regroup(this.idsInGroup(name), '', groups)
   }
 
   private idsInGroup(name: string): string[] {
@@ -340,11 +341,9 @@ export class Store {
   }
 
   touchHost(id: string): void {
-    const h = this.getHost(id)
-    if (h) {
-      h.lastConnectedAt = Date.now()
-      this.save()
-    }
+    if (!this.getHost(id)) return
+    const lastConnectedAt = Date.now()
+    this.save({ hosts: this.data.hosts.map((h) => (h.id === id ? { ...h, lastConnectedAt } : h)) })
   }
 
   // --- agent access ---
@@ -395,15 +394,15 @@ export class Store {
 
   setAgentAccess(hostId: string, access: AgentAccess): AgentAccess {
     if (!this.getHost(hostId)) throw new Error('This host has been deleted.')
-    this.saveAgentAccess(hostId, access, this.data)
+    this.saveAgentAccess(hostId, access)
     return access
   }
 
-  /** Saves `data` with the new access. If encrypting or writing fails, nothing changes. */
-  private saveAgentAccess(hostId: string, access: AgentAccess | undefined, data: DataFile): void {
+  /** Saves the new access along with `change`. */
+  private saveAgentAccess(hostId: string, access: AgentAccess | undefined, change: Partial<DataFile> = {}): void {
     const { [hostId]: _old, ...all } = this.storedAgentAccess()
     if (access) all[hostId] = { ...access, target: this.agentTarget(hostId) }
-    this.save(this.secretsEncrypted ? { ...data, agentAccess: encrypt(JSON.stringify(all)) } : data)
+    this.save(this.secretsEncrypted ? { ...change, agentAccess: encrypt(JSON.stringify(all)) } : change)
     this.agentAccess = all
   }
 
@@ -414,8 +413,7 @@ export class Store {
   }
 
   setKnownHost(key: string, fingerprint: string): void {
-    this.data.knownHosts[key] = fingerprint
-    this.save()
+    this.save({ knownHosts: { ...this.data.knownHosts, [key]: fingerprint } })
   }
 
   // --- snippets ---
@@ -426,16 +424,14 @@ export class Store {
 
   saveSnippet(input: Omit<Snippet, 'id'> & { id?: string | undefined }): Snippet {
     const snippet: Snippet = { ...input, id: input.id ?? randomUUID() }
-    const idx = this.data.snippets.findIndex((s) => s.id === snippet.id)
-    if (idx >= 0) this.data.snippets[idx] = snippet
-    else this.data.snippets.push(snippet)
-    this.save()
+    const { snippets } = this.data
+    const exists = snippets.some((s) => s.id === snippet.id)
+    this.save({ snippets: exists ? snippets.map((s) => (s.id === snippet.id ? snippet : s)) : [...snippets, snippet] })
     return snippet
   }
 
   deleteSnippet(id: string): void {
-    this.data.snippets = this.data.snippets.filter((s) => s.id !== id)
-    this.save()
+    this.save({ snippets: this.data.snippets.filter((s) => s.id !== id) })
   }
 
   // --- history ---
@@ -446,28 +442,23 @@ export class Store {
 
   addHistory(entry: Omit<HistoryEntry, 'id'>): string {
     const id = randomUUID()
-    this.data.history.unshift({ ...entry, id })
-    this.data.history.length = Math.min(this.data.history.length, MAX_HISTORY)
-    this.save()
+    this.save({ history: [{ ...entry, id }, ...this.data.history].slice(0, MAX_HISTORY) })
     return id
   }
 
   endHistory(id: string): void {
-    const e = this.data.history.find((h) => h.id === id)
-    if (e && !e.endedAt) {
-      e.endedAt = Date.now()
-      this.save()
-    }
+    const entry = this.data.history.find((e) => e.id === id)
+    if (!entry || entry.endedAt) return
+    const ended = { ...entry, endedAt: Date.now() }
+    this.save({ history: this.data.history.map((e) => (e === entry ? ended : e)) })
   }
 
   deleteHistory(id: string): void {
-    this.data.history = this.data.history.filter((e) => e.id !== id)
-    this.save()
+    this.save({ history: this.data.history.filter((e) => e.id !== id) })
   }
 
   clearHistory(): void {
-    this.data.history = []
-    this.save()
+    this.save({ history: [] })
   }
 
   // --- command history ---
@@ -482,18 +473,17 @@ export class Store {
       { command, at: Date.now() },
       ...(this.data.commands[hostId] ?? []).filter((c) => c.command !== command)
     ]
-    this.data.commands[hostId] = list.slice(0, MAX_COMMANDS)
-    this.save()
+    this.save({ commands: { ...this.data.commands, [hostId]: list.slice(0, MAX_COMMANDS) } })
   }
 
   deleteCommand(hostId: string, command: string): void {
-    this.data.commands[hostId] = (this.data.commands[hostId] ?? []).filter((c) => c.command !== command)
-    this.save()
+    const list = (this.data.commands[hostId] ?? []).filter((c) => c.command !== command)
+    this.save({ commands: { ...this.data.commands, [hostId]: list } })
   }
 
   clearCommands(hostId: string): void {
-    delete this.data.commands[hostId]
-    this.save()
+    const { [hostId]: _cleared, ...commands } = this.data.commands
+    this.save({ commands })
   }
 
   // --- settings / window ---
@@ -503,8 +493,7 @@ export class Store {
   }
 
   saveSettings(patch: Partial<Settings>): Settings {
-    this.data.settings = { ...this.data.settings, ...patch }
-    this.save()
+    this.save({ settings: { ...this.data.settings, ...patch } })
     return this.data.settings
   }
 
@@ -513,7 +502,6 @@ export class Store {
   }
 
   setWindowState(state: NonNullable<DataFile['window']>): void {
-    this.data.window = state
-    this.save()
+    this.save({ window: state })
   }
 }

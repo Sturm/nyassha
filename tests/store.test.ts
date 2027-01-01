@@ -1,4 +1,4 @@
-// Agent access belongs to one target, and a failed save changes neither the memory nor the file.
+// A failed save changes neither the memory nor the file, and agent access belongs to one target.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,7 +62,14 @@ const state = (s: Store): unknown =>
     hosts: s.getHosts(),
     secrets: [s.getSecrets(id), s.getSecrets(viaId)],
     commands: s.getCommands(),
-    access: s.getAgentAccess()
+    access: s.getAgentAccess(),
+    icons: s.getIcons(),
+    groups: s.getGroups(),
+    knownHost: s.getKnownHost('old:22'),
+    snippets: s.getSnippets(),
+    history: s.getHistory(),
+    window: s.getWindowState(),
+    theme: s.getSettings().themeId
   })
 
 /** Makes the next save fail; returns how to undo it. */
@@ -81,25 +88,39 @@ const failures: Record<string, () => () => void> = {
   }
 }
 
+function expectFailedSave(kind: string, change: () => unknown): void {
+  const before = state(store)
+  const file = readFileSync(dataFile(dir), 'utf8')
+  const restore = failures[kind]!()
+  expect(change).toThrow()
+  restore()
+  expect(state(store)).toEqual(before)
+  expect(readFileSync(dataFile(dir), 'utf8')).toBe(file)
+  // A later, unrelated save must not bring half of the failed one to disk.
+  store.saveSettings({ fontSize: store.getSettings().fontSize + 1 })
+  expect(state(new Store(dir))).toEqual(before)
+}
+
 describe.each(Object.keys(failures))('when %s fails', (kind) => {
-  function expectUnchanged(change: () => void): void {
-    const before = state(store)
-    const file = readFileSync(dataFile(dir), 'utf8')
-    const restore = failures[kind]!()
-    expect(change).toThrow()
-    restore()
-    expect(state(store)).toEqual(before)
-    expect(readFileSync(dataFile(dir), 'utf8')).toBe(file)
-    // A later, unrelated save must not bring half of the failed one to disk.
-    store.saveSettings({ fontSize: 15 })
-    expect(state(new Store(dir))).toEqual(before)
-  }
+  const expectUnchanged = (change: () => unknown): void => expectFailedSave(kind, change)
 
   test('agent access stays as it was, and switching off again works', () => {
     store.saveHost({ ...input, id, hostname: 'new' })
     expectUnchanged(() => store.setAgentAccess(id, OFF))
     store.setAgentAccess(id, OFF)
     expect(new Store(dir).getAgentAccess()).toEqual({ [id]: OFF })
+  })
+
+  test('editing or adding a host changes nothing, and editing again works', () => {
+    const edited = { ...input, id, hostname: 'new', group: 'typed', password: 'other' }
+    expectUnchanged(() => store.saveHost(edited))
+    expectUnchanged(() => store.saveHost({ ...input, hostname: 'added', group: 'typed' }))
+    store.saveHost(edited)
+    for (const s of [store, new Store(dir)]) {
+      expect(s.getHost(id)).toMatchObject({ hostname: 'new', group: 'typed' })
+      expect(s.getSecrets(id)).toEqual({ password: 'other' })
+      expect(s.getGroups()).toEqual(['typed'])
+    }
   })
 
   test('deleting a host changes nothing, and deleting again works', () => {
@@ -112,6 +133,50 @@ describe.each(Object.keys(failures))('when %s fails', (kind) => {
       expect(s.getAgentAccess()).toEqual({})
     }
   })
+})
+
+test('every other change is kept only once it is on disk', () => {
+  store.setGroup([id], 'work')
+  const icon = store.addIcon('data:image/png;base64,AA==')
+  store.saveHost({ ...input, id, group: 'work', icon: `custom:${icon.id}` })
+  store.setKnownHost('old:22', 'SHA256:a')
+  const snippet = store.saveSnippet({ name: 'a', command: 'a', autoRun: false, color: '' })
+  const visit = { hostId: id, label: '', target: 'old', connectedAt: 1, ok: true }
+  const historyId = store.addHistory(visit)
+  const changes: [string, () => unknown, () => unknown][] = [
+    // name, change, what it changes
+    ['setGroup', () => store.setGroup([viaId], 'new'), () => store.getGroups()],
+    ['addGroup', () => store.addGroup('empty'), () => store.getGroups()],
+    ['renameGroup', () => store.renameGroup('work', 'job'), () => store.getHost(id)!.group],
+    ['removeGroup', () => store.removeGroup('job'), () => store.getHost(id)!.group],
+    ['addIcon', () => store.addIcon('data:image/png;base64,AQ=='), () => store.getIcons().length],
+    ['removeIcon', () => store.removeIcon(icon.id), () => store.getHost(id)!.icon],
+    ['touchHost', () => store.touchHost(id), () => store.getHost(id)!.lastConnectedAt],
+    ['setKnownHost', () => store.setKnownHost('old:22', 'SHA256:b'), () => store.getKnownHost('old:22')],
+    ['saveSnippet, new', () => store.saveSnippet({ ...snippet, id: undefined }), () => store.getSnippets().length],
+    ['saveSnippet', () => store.saveSnippet({ ...snippet, name: 'b' }), () => store.getSnippets()],
+    ['deleteSnippet', () => store.deleteSnippet(snippet.id), () => store.getSnippets().length],
+    ['endHistory', () => store.endHistory(historyId), () => store.getHistory()],
+    ['addHistory', () => store.addHistory(visit), () => store.getHistory().length],
+    ['deleteHistory', () => store.deleteHistory(historyId), () => store.getHistory().length],
+    ['clearHistory', () => store.clearHistory(), () => store.getHistory().length],
+    ['addCommand', () => store.addCommand(id, 'pwd'), () => store.getCommands()[id]!.length],
+    ['deleteCommand', () => store.deleteCommand(id, 'ls'), () => store.getCommands()[id]!.length],
+    ['clearCommands', () => store.clearCommands(id), () => store.getCommands()[id]],
+    ['saveSettings', () => store.saveSettings({ themeId: 'other' }), () => store.getSettings().themeId],
+    [
+      'setWindowState',
+      () => store.setWindowState({ bounds: { x: 0, y: 0, width: 9, height: 9 }, maximized: false }),
+      () => store.getWindowState()
+    ]
+  ]
+  for (const [name, change, read] of changes) {
+    expectFailedSave('disk', change)
+    const before = structuredClone(read())
+    change()
+    expect(read(), name).not.toEqual(before)
+    expect(state(new Store(dir)), name).toEqual(state(store))
+  }
 })
 
 describe('access is off once the host leads elsewhere', () => {
