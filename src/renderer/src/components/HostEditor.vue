@@ -28,6 +28,7 @@ const accessReset = ref(false)
 function resetAccess(): void {
   if (!access.value?.enabled) return
   access.value.enabled = false
+  access.value.auto = false
   accessReset.value = true
 }
 
@@ -56,7 +57,7 @@ async function loadAccess(): Promise<void> {
   accessError.value = ''
   try {
     if (form.id) original = (await api.getAgentAccess())[form.id]
-    access.value = original ? structuredClone(original) : { enabled: false, allow: [] }
+    access.value = original ? structuredClone(original) : { enabled: false, auto: false, allow: [] }
     if (targetEdited) resetAccess()
   } catch (e) {
     accessError.value = errorMessage(e)
@@ -170,13 +171,13 @@ async function accessForSave(input: HostInput): Promise<AgentAccess | undefined>
 
   const latest = await api.getAgentAccess()
   const saved = input.id ? latest[input.id] : undefined
-  if (!draft?.enabled) return saved && { enabled: false, allow: saved.allow }
+  if (!draft?.enabled) return saved && { enabled: false, auto: false, allow: saved.allow }
 
   const allow = draft.allow.map((entry) => ({ ...entry }))
   // Concurrent "Always allow" approvals belong only to the route they were granted for.
   if (!routeChanged && saved) allow.push(...saved.allow.slice(original?.allow.length ?? 0))
   if (allow.length > 200) throw new Error('New approvals filled the allowlist. Remove a command before saving.')
-  return { enabled: true, allow }
+  return { enabled: true, auto: draft.auto, allow }
 }
 
 async function submit(connect: boolean): Promise<void> {

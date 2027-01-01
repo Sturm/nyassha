@@ -13,7 +13,7 @@ const APPROVAL_TIMEOUT_MS = 120_000
 // Keeps a runaway agent from flooding the user with questions.
 const MAX_ACTIVE = 8
 
-const REFUSED: Record<Exclude<AgentDecision, 'allowed' | 'approved'>, string> = {
+const REFUSED: Record<Exclude<AgentDecision, 'allowed' | 'auto' | 'approved'>, string> = {
   denied: 'The user denied this command.',
   timeout: 'Denied: the user did not answer in time.',
   canceled: 'Canceled.',
@@ -63,6 +63,7 @@ export class AgentService {
         username: h.username,
         hostname: h.hostname,
         port: h.port,
+        auto: access[h.id]!.auto,
         runsWithoutAsking: access[h.id]!.allow
       }))
     }
@@ -87,15 +88,17 @@ export class AgentService {
       }
       if (host) {
         const target = this.store.agentTarget(hostId)
-        const listed = isAllowed(this.store.effectiveAgentAccess()[hostId]!.allow, cmd)
-        entry.decision = listed ? 'allowed' : await this.askUser(host, cmd, signal)
+        const { allow, auto } = this.store.effectiveAgentAccess()[hostId]!
+        if (isAllowed(allow, cmd)) entry.decision = 'allowed'
+        else if (auto) entry.decision = 'auto'
+        else entry.decision = await this.askUser(host, cmd, signal)
         // While the question was open, the host may have been switched off or deleted, or it or a
         // jump host may now lead elsewhere. The user approved the command for the old target only.
         host = this.enabledHost(hostId)
         if (entry.decision === 'approved' && (!host || this.store.agentTarget(hostId) !== target))
           entry.decision = 'blocked'
       }
-      if (entry.decision !== 'allowed' && entry.decision !== 'approved') {
+      if (entry.decision !== 'allowed' && entry.decision !== 'auto' && entry.decision !== 'approved') {
         entry.error = REFUSED[entry.decision]
         this.record(entry)
         throw new Error(entry.error)
