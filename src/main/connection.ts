@@ -63,14 +63,18 @@ export function connectConfig(
 }
 
 /** Why a connection closed before or after it was ready. */
-export type Failure =
+export type Failure = (
   | { code: 'hostkey'; message: string; knownKey: string; fingerprint: string }
   | { code: 'auth'; message: string }
   | { code?: undefined; message: string }
+) & {
+  // Caused by a jump host, so the message can name it or contain its address.
+  viaJump?: true
+}
 
 export interface DialContext {
   store: Store
-  prompter: Prompter
+  prompter: Pick<Prompter, 'ask'>
   tabId: string
   // Progress line for the terminal (not used by SFTP).
   info?: (text: string, kind: 'info' | 'warn') => void
@@ -253,7 +257,7 @@ export function dial(ctx: DialContext, host: StoredHost, via: string[] = []): Di
     jump.client.forwardOut('127.0.0.1', 0, host.hostname, host.port, (err, stream) => {
       if (done) return void stream?.close()
       if (err) {
-        closeUnstarted({ message: `${jumpLabel} could not reach ${knownKey}: ${err.message}` })
+        closeUnstarted({ message: `${jumpLabel} could not reach ${knownKey}: ${err.message}`, viaJump: true })
         return
       }
       connect(stream)
@@ -263,8 +267,8 @@ export function dial(ctx: DialContext, host: StoredHost, via: string[] = []): Di
     // Once the target is connected over the tunnel, its own 'close' follows.
     if (started || done) return
     const f = jump.failure()
-    if (f?.code === 'hostkey') closeUnstarted(f)
-    else closeUnstarted({ message: `Jump host ${jumpLabel}: ${f?.message ?? 'connection closed.'}` })
+    if (f?.code === 'hostkey') closeUnstarted({ ...f, viaJump: true })
+    else closeUnstarted({ message: `Jump host ${jumpLabel}: ${f?.message ?? 'connection closed.'}`, viaJump: true })
   })
 
   return { client, failure: () => failure }

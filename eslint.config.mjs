@@ -36,7 +36,7 @@ export default tseslint.config(
   },
 
   {
-    files: ['src/main/**', 'src/preload/**', 'electron.vite.config.ts'],
+    files: ['src/main/**', 'src/preload/**', 'tests/**', 'electron.vite.config.ts'],
     languageOptions: { globals: globals.node }
   },
   {

@@ -16,7 +16,11 @@ import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { AppData } from '../shared/types'
+import type { AgentStatus, AppData } from '../shared/types'
+import { AgentLog } from './agent/log'
+import { mcpConfig } from './agent/mcpConfig'
+import { AgentServer, agentSocketPath } from './agent/server'
+import { AgentService } from './agent/service'
 import * as schema from './schemas'
 import { Prompter } from './prompts'
 import { SftpManager } from './sftp'
@@ -36,6 +40,9 @@ let ssh: SshManager
 let sftp: SftpManager
 let updater: Updater
 let prompter: Prompter
+let agentLog: AgentLog
+let agent: AgentService
+let agentServer: AgentServer
 
 function send(channel: string, ...args: unknown[]): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
@@ -104,6 +111,16 @@ function createWindow(): void {
     void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   } else {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+// An agent waits for an approval: draw attention without taking the keyboard focus,
+// so a key pressed in another app can't answer it.
+function requestAttention(): void {
+  if (!win) createWindow()
+  else if (!win.isFocused()) {
+    if (isMac) app.dock?.bounce('critical')
+    else win.flashFrame(true)
   }
 }
 
@@ -254,6 +271,19 @@ function registerIpc(): void {
 
   on('prompt:answer', z.tuple([schema.id, schema.promptAnswers]), (id, answers) => prompter.answer(id, answers))
 
+  handle('agent:status', noArgs, (): AgentStatus => ({
+    listening: agentServer.listening,
+    error: agentServer.error,
+    mcp: mcpConfig(agentServer.path)
+  }))
+  handle('agent:getAccess', noArgs, () => store.getAgentAccess())
+  handle('agent:setAccess', z.tuple([schema.id, schema.agentAccess]), (hostId, access) =>
+    store.setAgentAccess(hostId, access)
+  )
+  handle('agent:approvals', noArgs, () => agent.approvals())
+  on('agent:answer', z.tuple([schema.id, z.boolean()]), (id, allow) => agent.answer(id, allow))
+  handle('agent:log', noArgs, () => agentLog.list())
+
   handle('updates:get', noArgs, () => updater.get())
   handle('updates:check', noArgs, () => updater.check())
   on('updates:install', noArgs, () => updater.install())
@@ -301,6 +331,16 @@ if (!app.requestSingleInstanceLock()) {
       status: (tabId, event) => send('sftp:status', tabId, event),
       transfer: (transfer) => send('sftp:transfer', transfer)
     })
+    agentLog = new AgentLog(userData)
+    agent = new AgentService(store, agentLog, {
+      approval: (approval) => {
+        send('agent:approval', approval)
+        requestAttention()
+      },
+      approvalClosed: (id) => send('agent:approvalClosed', id),
+      log: (entry) => send('agent:logEntry', entry)
+    })
+    agentServer = new AgentServer(agentSocketPath(userData), agent)
     themes.watch(() => send('themes:changed'))
     powerMonitor.on('resume', () => ssh.onResume())
     updater = new Updater(
@@ -324,6 +364,7 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu()
     registerIpc()
     createWindow()
+    void agentServer.start()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -337,6 +378,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     ssh?.closeAll()
     sftp?.closeAll()
+    agentServer?.close()
     themes?.dispose()
     updater?.dispose()
   })

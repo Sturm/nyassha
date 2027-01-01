@@ -2,7 +2,7 @@
 // renderer, and for theme files read from disk. TypeScript types alone are not
 // enforced at runtime, so a compromised renderer could send anything.
 import { z } from 'zod'
-import type { HostInput, Settings, Snippet, ThemeDef, ThemeTerminal, ThemeUi } from '../shared/types'
+import type { AgentAccess, HostInput, Settings, Snippet, ThemeDef, ThemeTerminal, ThemeUi } from '../shared/types'
 
 export const id = z.string().min(1).max(128)
 const text = (max: number): z.ZodString => z.string().max(max)
@@ -48,6 +48,38 @@ export const settingsPatch: z.ZodType<Partial<Settings>> = z.strictObject({
   autoUpdate: z.boolean().exactOptional(),
   collapsedGroups: z.array(text(200)).max(1000).exactOptional()
 })
+
+// Control and invisible characters could make a command look different from what
+// it does, so agents can't send them and the allowlist can't contain them.
+const visible = (max: number): z.ZodString =>
+  text(max).regex(/^(?:[^\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]|[\n\r\t])*$/u, 'contains control or invisible characters')
+const agentCommand = {
+  command: visible(16 * 1024).refine((c) => !!c.trim() && !c.includes('\r'), 'is empty or contains a carriage return'),
+  pty: z.boolean(),
+  stdin: visible(64 * 1024)
+}
+
+export const agentAccess: z.ZodType<AgentAccess> = z.strictObject({
+  enabled: z.boolean(),
+  allow: z.array(z.strictObject(agentCommand)).max(200)
+})
+
+// Requests from the MCP bridge, or from anything else that can open the agent socket.
+export const agentRequest = z.discriminatedUnion('method', [
+  z.strictObject({ method: z.literal('list_hosts') }),
+  z.strictObject({
+    method: z.literal('run_command'),
+    params: z.strictObject({
+      host: id,
+      command: agentCommand.command,
+      pty: agentCommand.pty.default(false),
+      stdin: agentCommand.stdin.default(''),
+      timeoutSeconds: z.int().min(1).max(3600).default(120)
+    })
+  })
+])
+export type AgentRequest = z.output<typeof agentRequest>
+export type AgentRunParams = Extract<AgentRequest, { method: 'run_command' }>['params']
 
 // Unknown keys are dropped; every value must be a string (it becomes a CSS variable / xterm color).
 function colors<K extends string>(keys: readonly K[]): z.ZodType<Partial<Record<K, string>>> {

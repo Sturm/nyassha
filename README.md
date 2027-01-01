@@ -24,6 +24,32 @@ To run it without installing:
 npm run dev
 ```
 
+## Agent mode
+
+An AI agent can run commands on your hosts through a local MCP server, without seeing any password or key.
+
+- Every host is off until you switch it on for agents.
+- Each command asks you first; no answer within 2 minutes means no. Commands on the host's allowlist run without asking.
+  An entry matches the whole command, its input and whether it runs in a terminal. The only placeholder is `{hash}`: exactly 40 hex characters.
+- Saved passwords and keys log in by themselves. Hosts with an unknown or changed key, and logins that need something from a
+  person (a password that isn't saved, a 2FA code), are refused.
+- Agents can read the allowlist of hosts that are on, including the input of each entry, so don't put secrets there.
+- Commands that agents send are logged in `agent-log.jsonl` in the data folder, including refused ones. Not logged: listing
+  hosts, invalid requests, and commands turned away because 8 are already waiting or running.
+
+Nyassha must be running. To connect Claude Code on macOS:
+
+```bash
+claude mcp add --scope user nyassha -e ELECTRON_RUN_AS_NODE=1 -- \
+  /Applications/Nyassha.app/Contents/MacOS/Nyassha \
+  /Applications/Nyassha.app/Contents/Resources/app.asar/out/main/mcp-bridge.js \
+  "$HOME/Library/Application Support/Nyassha/agent/mcp.sock"
+```
+
+Installs that still use the harussh data folder have `harussh` instead of `Nyassha` in the last path.
+Any program running as your user can use the socket, so the allowlist applies to all of them, not to one agent.
+The AppImage and the portable `.exe` can't run the MCP server.
+
 ## Updates
 
 Installed apps check [GitHub Releases](https://github.com/Sturm/nyassha/releases) on start and every 6 hours (Settings → Updates).

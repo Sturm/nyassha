@@ -1,8 +1,11 @@
 import { safeStorage, type Rectangle } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { dataFile } from './legacy'
+import { agentAccess } from './schemas'
 import type {
+  AgentAccess,
   CommandEntry,
   CustomIcon,
   GroupsUpdate,
@@ -39,6 +42,9 @@ interface DataFile {
   // Images added to the host icon gallery.
   icons?: CustomIcon[]
   window?: { bounds: Rectangle; maximized: boolean }
+  // Agent access per host id, as encrypted JSON: a program that can edit this
+  // file (such as the agent itself) can't switch a host on or extend its allowlist.
+  agentAccess?: string
 }
 
 const MAX_HISTORY = 200
@@ -106,6 +112,8 @@ export class Store {
   // written to disk; they live in memory until the app quits.
   readonly secretsEncrypted = safeStorage.isEncryptionAvailable()
   private sessionSecrets: Record<string, Secrets> = {}
+  // Decrypted on first use, so the keychain isn't touched at startup.
+  private agentAccess: Record<string, AgentAccess> | undefined
 
   constructor(dir: string) {
     this.file = dataFile(dir)
@@ -280,6 +288,7 @@ export class Store {
     delete this.data.secrets[id]
     delete this.sessionSecrets[id]
     delete this.data.commands[id]
+    if (this.getAgentAccess()[id]) this.writeAgentAccess(id, undefined)
     // Hosts that jumped through it connect directly again.
     for (const h of this.data.hosts) if (h.jumpHostId === id) h.jumpHostId = ''
     this.save()
@@ -333,6 +342,37 @@ export class Store {
       h.lastConnectedAt = Date.now()
       this.save()
     }
+  }
+
+  // --- agent access ---
+
+  /** Anything unreadable counts as off. Without an OS secret store it lasts until the app quits. */
+  getAgentAccess(): Record<string, AgentAccess> {
+    if (!this.agentAccess) {
+      const raw: unknown = this.data.agentAccess
+      this.agentAccess = {}
+      try {
+        const json = typeof raw === 'string' && raw.startsWith('enc:') && decrypt(raw)
+        if (json) this.agentAccess = z.record(z.string(), agentAccess).parse(JSON.parse(json))
+      } catch {
+        console.error('Could not read agent access, all hosts are off for agents.')
+      }
+    }
+    return this.agentAccess
+  }
+
+  setAgentAccess(hostId: string, access: AgentAccess): AgentAccess {
+    if (!this.getHost(hostId)) throw new Error('This host has been deleted.')
+    this.writeAgentAccess(hostId, access)
+    this.save()
+    return access
+  }
+
+  private writeAgentAccess(hostId: string, access: AgentAccess | undefined): void {
+    const { [hostId]: _old, ...all } = this.getAgentAccess()
+    if (access) all[hostId] = access
+    this.agentAccess = all
+    if (this.secretsEncrypted) this.data.agentAccess = encrypt(JSON.stringify(all))
   }
 
   // --- known hosts (TOFU) ---
